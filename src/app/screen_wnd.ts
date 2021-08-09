@@ -158,6 +158,16 @@ function maxSize(wndMgr: WindowManager, overscan: boolean): {rootRect: DOMRect, 
   return {rootRect, width, height}
 }
 
+function clearImageData(imageData: ImageData): void {
+  const data = imageData.data
+  for (let i = 0, n = imageData.width * imageData.height; i < n; ++i) {
+    data[i * 4 + 0] = 0
+    data[i * 4 + 1] = 0
+    data[i * 4 + 2] = 0
+    data[i * 4 + 3] = 255
+  }
+}
+
 export class ScreenWnd extends Wnd {
   protected subscription: Pubsub.Subscription
   private fullscreenBase: HTMLElement
@@ -179,6 +189,11 @@ export class ScreenWnd extends Wnd {
   private fileHandle: FileSystemFileHandle | null = null
 
   protected wndMap = new Array<Wnd | null>()
+
+  private timerId = 0
+  private lastTime = 0
+  private renderOk = false
+  private imageData: ImageData
 
   constructor(wndMgr: WindowManager, protected app: App, protected nes: Nes,
               protected stream: AppEvent.Stream)
@@ -216,6 +231,9 @@ export class ScreenWnd extends Wnd {
     this.messageHolder.innerText = 'State saved!'
     this.contentHolder.appendChild(this.messageHolder)
 
+    this.imageData = new ImageData(WIDTH, HEIGHT)
+    clearImageData(this.imageData)
+
     this.setScaler(GlobalSetting.scaler)
     this.addResizeBox()
 
@@ -223,10 +241,14 @@ export class ScreenWnd extends Wnd {
       .subscribe((type: AppEvent.Type, param?: any) => {
         switch (type) {
         case AppEvent.Type.RENDER:
-          this.render()
+          this.nes.render(this.imageData.data)
+          this.renderOk = true
+          this.repeatBtnFrame = !this.repeatBtnFrame
           break
         case AppEvent.Type.RESET:
+          clearImageData(this.imageData)
           this.scaler.reset()
+          this.renderOk = false
           break
         case AppEvent.Type.CLOSE_WND:
           {
@@ -238,6 +260,8 @@ export class ScreenWnd extends Wnd {
           break
         }
       })
+
+    this.lastTime = window.performance.now()
 
     {
       this.overscan = GlobalSetting.overscan
@@ -295,6 +319,12 @@ export class ScreenWnd extends Wnd {
 
   public onEvent(event: WndEvent, param?: any): any {
     switch (event) {
+    case WndEvent.CLOSE:
+      if (this.timerId > 0) {
+        window.clearTimeout(this.timerId)
+        this.timerId = 0
+      }
+      break
     case WndEvent.DRAG_BEGIN:
       if (GlobalSetting.pauseOnMenu)
         this.stream.triggerPauseApp()
@@ -328,10 +358,21 @@ export class ScreenWnd extends Wnd {
       if (GlobalSetting.pauseOnMenu)
         this.stream.triggerResumeApp()
       break
-    case WndEvent.UPDATE_FRAME:
-      {
-        const elapsed = param as number
-        this.update(elapsed)
+    case WndEvent.REQUEST_ANIMATION_FRAME:
+      if (this.renderOk) {
+        this.renderOk = false
+        this.stream.triggerStartCalc()
+        this.render()
+        this.stream.triggerEndCalc()
+      }
+      if (this.timerId === 0) {
+        this.timerId = window.setTimeout(() => {
+          this.timerId = 0
+          const curTime = window.performance.now()
+          const elapsedTime = curTime - this.lastTime
+          this.lastTime = curTime
+          this.update(elapsedTime)
+        }, 0)
       }
       break
     case WndEvent.FOCUS:
@@ -447,7 +488,7 @@ export class ScreenWnd extends Wnd {
   }
 
   public render(): void {
-    this.scaler.render(this.nes)
+    this.scaler.render(this.imageData)
   }
 
   public setKeyboard(nesKeyboard: NesKeyboard): void {
@@ -805,11 +846,7 @@ export class ScreenWnd extends Wnd {
                      this.domKeyboardManager.getKeyPressing('ShiftLeft'))
     this.timeScale = speedUp ? TIME_SCALE_FAST : TIME_SCALE_NORMAL
 
-    this.stream.triggerStartCalc()
     this.stream.triggerUpdate(elapsedTime)
-    this.stream.triggerEndCalc()
-
-    this.repeatBtnFrame = !this.repeatBtnFrame
   }
 
   private isAspectRatio(scale: number): boolean {

@@ -1,5 +1,4 @@
 import {DomUtil} from '../util/dom_util'
-import {Nes} from '../nes/nes'
 
 const WIDTH = 256
 const HEIGHT = 240
@@ -32,7 +31,7 @@ export abstract class Scaler {
     return this.canvas
   }
 
-  public abstract render(nes: Nes): void
+  public abstract render(imageData: ImageData): void
 
   public reset(): void {
     DomUtil.clearCanvas(this.canvas)
@@ -41,28 +40,23 @@ export abstract class Scaler {
 
 export class NearestNeighborScaler extends Scaler {
   private context: CanvasRenderingContext2D
-  private imageData: ImageData
 
   public constructor() {
     super()
 
     this.canvas = createCanvas(WIDTH, HEIGHT)
     this.context = DomUtil.getCanvasContext2d(this.canvas)
-    this.imageData = this.context.getImageData(0, 0, this.canvas.width, this.canvas.height)
-    clearCanvasImage(this.imageData)
 
     this.canvas.classList.add('pixelated')
   }
 
-  public render(nes: Nes): void {
-    nes.render(this.imageData.data)
-    this.context.putImageData(this.imageData, 0, 0)
+  public render(imageData: ImageData): void {
+    this.context.putImageData(imageData, 0, 0)
   }
 }
 
 export class ScanlineScaler extends Scaler {
   private context: CanvasRenderingContext2D
-  private orgImageData: ImageData
   private imageData: ImageData
 
   public constructor() {
@@ -72,16 +66,11 @@ export class ScanlineScaler extends Scaler {
     this.context = DomUtil.getCanvasContext2d(this.canvas)
     this.imageData = this.context.getImageData(0, 0, this.canvas.width, this.canvas.height)
     clearCanvasImage(this.imageData)
-
-    this.orgImageData = new ImageData(WIDTH, HEIGHT)
-    clearCanvasImage(this.orgImageData)
   }
 
-  public render(nes: Nes): void {
-    nes.render(this.orgImageData.data)
-
+  public render(orgImageData: ImageData): void {
     // Copy per scanline
-    const src = this.orgImageData.data
+    const src = orgImageData.data
     const dst = this.imageData.data
     const s = 187
     for (let y = 0; y < HEIGHT; ++y) {
@@ -113,7 +102,6 @@ export class ScanlineScaler extends Scaler {
 
 export class CrtScaler extends Scaler {
   private context: CanvasRenderingContext2D
-  private orgImageData: ImageData
   private imageData: ImageData
 
   public constructor() {
@@ -123,16 +111,11 @@ export class CrtScaler extends Scaler {
     this.context = DomUtil.getCanvasContext2d(this.canvas)
     this.imageData = this.context.getImageData(0, 0, this.canvas.width, this.canvas.height)
     clearCanvasImage(this.imageData)
-
-    this.orgImageData = new ImageData(WIDTH, HEIGHT)
-    clearCanvasImage(this.orgImageData)
   }
 
-  public render(nes: Nes): void {
-    nes.render(this.orgImageData.data)
-
+  public render(orgImageData: ImageData): void {
     // Copy per scanline
-    const src = this.orgImageData.data
+    const src = orgImageData.data
     const dst = this.imageData.data
     for (let y = 0; y < HEIGHT; ++y) {
       let si = y * (WIDTH * 4)
@@ -168,7 +151,6 @@ export class CrtScaler extends Scaler {
 // EPX: https://en.wikipedia.org/wiki/Pixel-art_scaling_algorithms#EPX/Scale2%C3%97/AdvMAME2%C3%97
 export class EpxScaler extends Scaler {
   private context: CanvasRenderingContext2D
-  private orgImageData: ImageData
   private imageData: ImageData
 
   public constructor() {
@@ -178,15 +160,10 @@ export class EpxScaler extends Scaler {
     this.context = DomUtil.getCanvasContext2d(this.canvas)
     this.imageData = this.context.getImageData(0, 0, this.canvas.width, this.canvas.height)
     clearCanvasImage(this.imageData)
-
-    this.orgImageData = new ImageData(WIDTH, HEIGHT)
-    clearCanvasImage(this.orgImageData)
   }
 
-  public render(nes: Nes): void {
-    nes.render(this.orgImageData.data)
-
-    const src = this.orgImageData.data
+  public render(orgImageData: ImageData): void {
+    const src = orgImageData.data
     const dst = this.imageData.data
     for (let y = 0; y < HEIGHT; ++y) {
       const y0 = Math.max(y - 1, 0) | 0

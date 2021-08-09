@@ -166,8 +166,6 @@ export class JsApp extends App {
           this.jsNes.setHcount(i)
         }
       }
-      this.screenWnd.render()
-
       this.stream.triggerRender()
     }
   }
