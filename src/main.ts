@@ -63,7 +63,7 @@ class Main {
       {
         label: 'Open',
         click: async () => {
-          const fileList = await DomUtil.openFile('.nes,.sav,.zip', 'application/zip')
+          const fileList = await DomUtil.openFile('.nes,.fds,.bin,.sav,.zip', 'application/zip')
           if (fileList)
             this.createAppFromFiles(fileList, 0, 0)
         },
@@ -211,7 +211,7 @@ class Main {
 
         typeMap.fds.forEach(file => {
           if (this.uninsertedApp != null) {
-            this.uninsertedApp.setDiskImage(file.binary)
+            this.uninsertedApp.setDiskImage(file.binary, file.fileName)
             this.uninsertedApp = null
           } else {
             this.bootDiskImage(diskBios, file.binary, file.fileName, x, y)
@@ -269,7 +269,7 @@ class Main {
   private bootDiskImage(biosData: Uint8Array, diskImage: Uint8Array|null, fileName: string,
                         x: number, y: number): App
   {
-    const m = fileName.match(/^(.*?)\s*\(.*\)\.\w*$/)
+    const m = fileName.match(/^(.*?)(\s*\(.*\))?\.\w+$/)
     const title = m ? m[1] : fileName
     const option: Option = {
       fileName,
@@ -291,6 +291,8 @@ class Main {
   }
 
   private removeApp(app: App): void {
+    if (this.uninsertedApp === app)
+      this.uninsertedApp = null
     const index = this.apps.indexOf(app)
     if (index >= 0)
       this.apps.splice(index, 1)

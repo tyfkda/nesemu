@@ -16,7 +16,7 @@ class FdsDummyCartridge implements ICartridge {
 
   public get mirrorMode(): MirrorMode { return MirrorMode.HORZ }
 
-  public get isBatteryOn(): boolean { return true }
+  public get isBatteryOn(): boolean { return false }
 
   public calcHashValue(): string { return '' }
 
@@ -103,4 +103,16 @@ export class Fds implements Peripheral {
   }
 
   public getIoMap(): Map<number, (adr: number, value?: Byte) => any> { return this.ioMap }
+
+  public hasDiskImage(): boolean {
+    return this.mapper.getSideCount() > 0
+  }
+
+  public writeBack(): string[] | null {
+    return this.mapper.writeBack()
+  }
+
+  public readWrittenData(obj: unknown): void {
+    this.mapper.readWrittenData(obj)
+  }
 }

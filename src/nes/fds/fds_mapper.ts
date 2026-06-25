@@ -112,11 +112,106 @@ function loadFdsImage(image: Uint8Array): Uint8Array[] {
   return diskSideImages
 }
 
+function serializeSparseArray(array: Array<number> | undefined): string {
+  if (array == null)
+    return ''
+
+  const len = array.length
+  const lines = new Array<string>()
+  for (let start = 0; start < len; ) {
+    while (start < len && array[start] == undefined)
+      ++start
+    if (start >= len)
+      break
+    let i = 0
+    for (; i + start < len; ++i) {
+      if (array[i + start] == undefined)
+        break
+    }
+    const u8arr = new Uint8Array(array.slice(start, start + i))
+    lines.push(`${start}:${Util.convertUint8ArrayToBase64String(u8arr)}`)
+    start += i
+  }
+  return lines.join('\n')
+}
+
+export class WrittenData {
+  private written: Array<Array<number>>
+
+  constructor() {
+    this.initialize()
+  }
+
+  public initialize(): void {
+    this.written = new Array<Array<number>>()
+  }
+
+  public write(side: number, addr: number, data: number): void {
+    if (this.written[side] == null)
+      this.written[side] = new Array<number>()
+    this.written[side][addr] = data
+  }
+
+  public erase(side: number, addr: number): void {
+    if (this.written[side] != null)
+      delete this.written[side][addr]
+  }
+
+  public read(side: number, addr: number): number | undefined {
+    return this.written[side]?.[addr]
+  }
+
+  public serialize(): string[] | null {
+    const result = new Array<string>()
+    let hasData = false
+    for (let side = 0; side < this.written.length; ++side) {
+      const serialized = serializeSparseArray(this.written[side])
+      result.push(serialized)
+      if (serialized.length > 0)
+        hasData = true
+    }
+    return hasData ? result : null
+  }
+
+  public deserialize(json: unknown): boolean {
+    if (!Array.isArray(json))
+      return false
+    const newWritten = new Array<Array<number>>()
+    for (let side = 0; side < json.length; ++side) {
+      const sideStr = json[side]
+      if (!sideStr)
+        continue
+      if (typeof sideStr !== 'string')
+        return false
+      const sideData = new Array<number>()
+      const lines = sideStr.split('\n')
+      for (let i = 0; i < lines.length; ++i) {
+        const line = lines[i]
+        if (line.length === 0)
+          continue
+        const m = line.match(/^(\d+):(.*)$/)
+        if (!m)
+          return false
+        const start = parseInt(m[1], 10)
+        const seq = Util.convertBase64StringToUint8Array(m[2])
+        for (let j = 0; j < seq.length; ++j)
+          sideData[j + start] = seq[j]
+      }
+      if (sideData.length > 0)
+        newWritten[side] = sideData
+    }
+
+    this.written = newWritten
+    return true
+  }
+}
+
 export class FdsMapper extends Mapper {
   private ram = new Uint8Array(RAM_SIZE)
   private regs = new Uint8Array(16)
   private diskSideImages = new Array<Uint8Array>()
   private image?: Uint8Array
+  private currentSide = 0
 
   private headPointer = 0
   private irqCounter = 0
@@ -127,6 +222,8 @@ export class FdsMapper extends Mapper {
   private gapEnded = false
   private delay = 0
   private readData = 0
+
+  private writtenData = new WrittenData()
 
   private audio = new FdsAudio()
 
@@ -168,6 +265,10 @@ export class FdsMapper extends Mapper {
     }
     this.diskSideImages = loadFdsImage(image)
     this.image = this.diskSideImages[0]
+    this.currentSide = 0
+
+    this.writtenData.initialize()
+
     return true
   }
 
@@ -217,7 +318,9 @@ export class FdsMapper extends Mapper {
       let needIrq = (this.regs[Reg.FDS_CTRL] & FdsCtrl.ENABLE_IRQ_WHEN_DRIVE_READY) !== 0
 
       if ((this.regs[Reg.FDS_CTRL] & FdsCtrl.READ) !== 0) {
-        const diskData = this.image[this.headPointer]
+        let diskData = this.writtenData.read(this.currentSide, this.headPointer)
+        if (diskData == null)
+          diskData = this.image[this.headPointer]
         if ((this.regs[Reg.FDS_CTRL] & FdsCtrl.READ_WRITE_START) === 0) {
           this.gapEnded = false
         } else if (diskData !== 0 && !this.gapEnded) {
@@ -262,20 +365,41 @@ export class FdsMapper extends Mapper {
   }
 
   public setSide(side: number): void {
-    this.image = this.diskSideImages[side % this.diskSideImages.length]
+    this.currentSide = side % this.diskSideImages.length
+    this.image = this.diskSideImages[this.currentSide]
     // this.reset()
   }
 
   public save(): object {
+    const written = this.writtenData.serialize()
     return super.save({
       ram: Util.convertUint8ArrayToBase64String(this.ram),
+      written: written != null ? JSON.stringify(written) : null,
     })
   }
 
   public load(saveData: any): void {
     super.load(saveData)
     const ram = Util.convertBase64StringToUint8Array(saveData.ram)
+    if (saveData.written != null) {
+      const parsed = typeof saveData.written === 'string'
+        ? JSON.parse(saveData.written)
+        : saveData.written
+      this.writtenData.deserialize(parsed)
+    } else {
+      this.writtenData.initialize()
+    }
     this.ram = ram
+  }
+
+  public writeBack(): string[] | null {
+    if (this.diskSideImages.length === 0)
+      return null
+    return this.writtenData.serialize()
+  }
+
+  public readWrittenData(obj: unknown): void {
+    this.writtenData.deserialize(obj)
   }
 
   public readDiskReg(adr: Address): Byte {
@@ -390,7 +514,12 @@ export class FdsMapper extends Mapper {
     if (this.headPointer < 2 || this.headPointer >= this.image!.length) {
       console.error(`Illegal disk write: out of head range: ${this.headPointer}`)
     } else {
-      this.image![this.headPointer - 2] = data
+      const addr = this.headPointer - 2
+      if (data === this.image![addr]) {
+        this.writtenData.erase(this.currentSide, addr)
+      } else {
+        this.writtenData.write(this.currentSide, addr, data)
+      }
     }
 
     ++this.headPointer

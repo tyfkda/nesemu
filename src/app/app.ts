@@ -22,6 +22,15 @@ function sramKey(fileName: string): string {
   return `sram/${fileName}`
 }
 
+function diskImageKey(fileName: string): string {
+  return `disk/${fileName}`
+}
+
+function extractTitleFromFileName(fileName: string): string {
+  const m = fileName.match(/^(.*?)(\s*\(.*\))?\.\w+$/)
+  return m ? m[1] : fileName
+}
+
 export class Option {
   public fileName?: string
   public title?: string
@@ -142,11 +151,18 @@ export class App {
     return true
   }
 
-  public setDiskImage(diskData: Uint8Array): boolean {
+  public setDiskImage(diskData: Uint8Array, fileName?: string): boolean {
     if (this.fds == null)
       return false
+    if (fileName != null) {
+      this.fileName = fileName
+      this.title = extractTitleFromFileName(fileName)
+      this.screenWnd.setTitle(this.title)
+    }
     const result = this.fds.setImage(diskData)
     if (result) {
+      this.loadWrittenDiskImage()
+
       this.screenWnd.createFdsCtrlWnd(this.fds)
       this.wndMgr.moveToTop(this.screenWnd)
     }
@@ -310,6 +326,8 @@ export class App {
   }
 
   public destroy(): void {
+    if (this.destroying)
+      return
     this.saveSram()
     this.cleanUp()
     if (this.option.onClosed)
@@ -331,16 +349,39 @@ export class App {
 
   protected saveSram(): void {
     const sram = this.nes.saveSram()
-    if (sram == null)
+    if (sram != null) {
+      const key = sramKey(this.fileName)
+      const result = StorageUtil.putObject(key, sram)
+      if (result) {
+        const oldKey = sramKey(this.title)
+        if (StorageUtil.hasKey(oldKey))  // Migrate old key.
+          StorageUtil.removeKey(oldKey)
+      }
+    }
+
+    this.saveWrittenDiskImage()
+  }
+
+  protected saveWrittenDiskImage(): void {
+    if (this.fds == null || !this.fds.hasDiskImage())
       return
-    const key = sramKey(this.fileName)
-    const result = StorageUtil.putObject(key, sram)
-    if (result) {
-      const oldKey = sramKey(this.title)
-      if (StorageUtil.hasKey(oldKey))  // Migrate old key.
-        StorageUtil.removeKey(oldKey)
+    const diskImage = this.fds.writeBack()
+    const key = diskImageKey(this.fileName)
+    if (diskImage != null) {
+      StorageUtil.putObject(key, diskImage)
+    } else if (StorageUtil.hasKey(key)) {
+      StorageUtil.removeKey(key)
     }
   }
+
+  protected loadWrittenDiskImage(): void {
+    const key = diskImageKey(this.fileName)
+    const diskImage = StorageUtil.getObject(key)
+    if (diskImage != null) {
+      this.fds?.readWrittenData(diskImage)
+    }
+  }
+
 
   protected cleanUp(): void {
     this.destroying = true

@@ -95,14 +95,24 @@ export class StorageUtil {
   // Put string value.
   public static put(key: string, value: any): boolean {
     const k = getKey(key)
-    storage.setItem(k, value)
-    return true
+    try {
+      storage.setItem(k, value)
+      return true
+    } catch (e) {
+      console.error(e)
+      return false
+    }
   }
 
   // Put object value.
   public static putObject(key: string, obj: object): boolean {
     const k = getKey(key)
-    storage.setItem(k, JSON.stringify(obj))
-    return true
+    try {
+      storage.setItem(k, JSON.stringify(obj))
+      return true
+    } catch (e) {
+      console.error(e)
+      return false
+    }
   }
 }
