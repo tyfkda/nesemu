@@ -13,13 +13,13 @@ for node.js
 , then
 
 ```bash
-$ npm install
+$ pnpm install
 ```
 
 ### Build
 
 ```bash
-$ npm run build
+$ pnpm run build
 ```
 
 nesemu.js is generated.
@@ -27,7 +27,7 @@ nesemu.js is generated.
 ### Execution
 
 ```bash
-$ npm run exec -- <.nes or .zip>
+$ pnpm run exec <.nes or .zip>
 ```
 
 or

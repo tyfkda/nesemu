@@ -1,0 +1,9 @@
+packages:
+  - '.'
+  - 'nodejs'
+
+allowBuilds:
+  '@kmamal/sdl': true
+  '@parcel/watcher': true
+  core-js: true
+  simple-git-hooks: true

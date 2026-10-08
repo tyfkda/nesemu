@@ -46,18 +46,18 @@ Shortcut key:
 ### Requirement
 
 * node.js
-* npm
+* pnpm
 
 ### Set up
 
 ```bash
-$ npm install
+$ pnpm install
 ```
 
 ### Build (automatically)
 
 ```bash
-$ npm start
+$ pnpm start
 ```
 
 * You can see the page in <http://localhost:3000/>
@@ -66,7 +66,7 @@ $ npm start
 ### Release
 
 ```bash
-$ npm run release
+$ pnpm run release
 ```
 
 * Files are generated in `release`
