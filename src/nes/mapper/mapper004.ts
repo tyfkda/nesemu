@@ -225,7 +225,7 @@ export class Mapper076 extends Mapper004 {
     for (let i = 0; i < 4; ++i) {
       const bank = this.regs[i + 2] << 1
       this.options.setChrBankOffset(i * 2, bank)
-      this.options.setChrBankOffset(i * 2 + 1, bank | 1)
+      this.options.setChrBankOffset(i * 2 + 1, bank + 1)
     }
   }
 }
