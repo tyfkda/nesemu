@@ -12,10 +12,12 @@ export const enum HEventType {
   PPU_CTRL,
   PPU_MASK,
   CHR_BANK_OFFSET,
+  CHR_BANK_OFFSET_BG,
   MIRROR_MODE_BIT,
   SCROLL_CURR,
   SCROLL_FINE_X,
   PALET,
+  EX_ATTR,
 }
 
 interface HEvent {
@@ -114,10 +116,12 @@ export class HStatus {
   public ppuCtrl = 0
   public ppuMask = 0
   public chrBankOffset = new Array<number>(8)
+  public chrBankOffsetBg = new Array<number>(8)
   public mirrorModeBit = 0x44  // 2bit x 4screen
   public scrollCurr = 0
   public scrollFineX = 0
   public palet = new Uint8Array(32)
+  public exAttrUpperChr = -1
 
   constructor() {
     this.reset()
@@ -128,9 +132,12 @@ export class HStatus {
     this.ppuMask = 0
     this.scrollCurr = 0
     this.scrollFineX = 0
+    this.exAttrUpperChr = -1
 
-    for (let i = 0; i < 8; ++i)
+    for (let i = 0; i < 8; ++i) {
       this.chrBankOffset[i] = i << 10
+      this.chrBankOffsetBg[i] = i << 10
+    }
 
     for (let i = 0; i < this.palet.length; ++i)
       this.palet[i] = kInitialPalette[i]
@@ -140,12 +147,15 @@ export class HStatus {
     this.ppuCtrl = h.ppuCtrl
     this.ppuMask = h.ppuMask
     this.mirrorModeBit = h.mirrorModeBit
-    for (let i = 0; i < 8; ++i)
+    for (let i = 0; i < 8; ++i) {
       this.chrBankOffset[i] = h.chrBankOffset[i]
+      this.chrBankOffsetBg[i] = h.chrBankOffsetBg[i]
+    }
     this.scrollCurr = h.scrollCurr
     this.scrollFineX = h.scrollFineX
     for (let i = 0; i < 32; ++i)
       this.palet[i] = h.palet[i]
+    this.exAttrUpperChr = h.exAttrUpperChr
   }
 
   public set(type: HEventType, value: number, index: number): boolean {
@@ -167,6 +177,11 @@ export class HStatus {
         return false
       this.chrBankOffset[index] = value
       break
+    case HEventType.CHR_BANK_OFFSET_BG:
+      if (this.chrBankOffsetBg[index] === value)
+        return false
+      this.chrBankOffsetBg[index] = value
+      break
     case HEventType.MIRROR_MODE_BIT:
       if (this.mirrorModeBit === value)
         return false
@@ -186,6 +201,11 @@ export class HStatus {
       if (this.palet[index] === value)
         return false
       this.palet[index] = value
+      break
+    case HEventType.EX_ATTR:
+      if (this.exAttrUpperChr === value)
+        return false
+      this.exAttrUpperChr = value
       break
     default:
       console.error(`ERROR: type=${type}`)
