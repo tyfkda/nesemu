@@ -5,18 +5,18 @@ import {Mapper, MapperOptions} from './mapper'
 import {PpuReg, PpuMaskBit} from '../ppu/types'
 import {Const} from '../const'
 import {Address, Byte} from '../types'
-import {Util} from '../../util/util'
 
 export class Mapper005 extends Mapper {
   private ioMap = new Map<number, (adr: Address, value?: Byte) => any>()
-  private exram = new Uint8Array(0x0400)  // Expansion RAM
+  private exram: Uint8Array  // Expansion RAM (shared with PPU $2800-$2bff)
+  private fillRam: Uint8Array  // Fill-mode nametable (PPU $2c00-$2fff)
+  private exramMode = 0
   private maxPrg = 0
   private prgMode = 3  // 0=One 32KB, 1=Two 16KB, 2=One 16KB + two 8KB, 3=Four 8KB
   private prgBanks: Uint8Array
   private chrMode = 0  // 0=8KB pages, 1=4KB pages, 2=2KB pages, 3=1KB pages
   private chrBanks = new Uint16Array(12)  // 0x5120~0x512b
   private upperChrBit = 0
-  private abMode = 0
   private irqHlineEnable = false
   private irqHlineCompare = -1
   private irqHlineCounter = -1
@@ -30,6 +30,10 @@ export class Mapper005 extends Mapper {
 
   constructor(options: MapperOptions) {
     super(options, 0x2000)
+
+    const vram = options.getVram()
+    this.exram = vram.subarray(0x2800, 0x2c00)
+    this.fillRam = vram.subarray(0x2c00, 0x3000)
 
     const BANK_BIT = 13  // 0x2000
     this.maxPrg = (this.options.cartridge!.prgRom.byteLength >> BANK_BIT) - 1
@@ -59,7 +63,7 @@ export class Mapper005 extends Mapper {
         const i = adr - 0x5c00
         if (value == null)
           return this.exram[i]
-        else
+        else if (this.exramMode !== 3)
           this.exram[i] = value
       })
     }
@@ -71,12 +75,16 @@ export class Mapper005 extends Mapper {
     this.irqHlineCompare = this.irqHlineCounter = -1
     this.irqPending = false
     this.prgMode = 3
+    this.exramMode = 0
+    this.upperChrBit = 0
 
     for (let i = 0; i < 4; ++i)
       this.options.setPrgBank(i, this.maxPrg)
 
-    for (let i = 0; i < 8; ++i)
+    for (let i = 0; i < 8; ++i) {
       this.options.setChrBankOffset(i, i)
+      this.options.setChrBankOffset(i, i, true)
+    }
   }
 
   public save(): object {
@@ -85,13 +93,12 @@ export class Mapper005 extends Mapper {
       prgBanks: Array.from(this.prgBanks),
       chrMode: this.chrMode,
       chrBanks: Array.from(this.chrBanks),
-      abMode: this.abMode,
       upperChrBit: this.upperChrBit,
+      exramMode: this.exramMode,
       irqHlineEnable: this.irqHlineEnable,
       irqHlineCompare: this.irqHlineCompare,
       irqHlineCounter: this.irqHlineCounter,
       irqPending: this.irqPending,
-      exram: Util.convertUint8ArrayToBase64String(this.exram),
       muls: Array.from(this.muls),
     })
   }
@@ -108,10 +115,8 @@ export class Mapper005 extends Mapper {
       this.chrBanks = new Uint16Array(saveData.chrBanks)
     if (saveData.upperChrBit != null)
       this.upperChrBit = saveData.upperChrBit
-    if (saveData.abMode != null)
-      this.abMode = saveData.abMode
-    if (saveData.exram != null)
-      this.exram = Util.convertBase64StringToUint8Array(saveData.exram)
+    if (saveData.exramMode != null)
+      this.exramMode = saveData.exramMode
     if (saveData.muls != null)
       this.muls = new Uint8Array(saveData.muls)
     this.irqHlineEnable = saveData.irqHlineEnable
@@ -153,13 +158,26 @@ export class Mapper005 extends Mapper {
       break
     case 0x5100:
       this.prgMode = value & 3
+      this.updatePrgBanks()
       break
     case 0x5101:
       this.chrMode = value & 3
       this.updateChrBanks()
       break
+    case 0x5104:
+      this.exramMode = value & 3
+      break
     case 0x5105:
       this.options.setMirrorModeBit(value)
+      break
+    case 0x5106:
+      this.fillRam.fill(value, 0, 0x03c0)
+      break
+    case 0x5107:
+      {
+        const c = value & 3
+        this.fillRam.fill(c | (c << 2) | (c << 4) | (c << 6), 0x03c0, 0x0400)
+      }
       break
     case 0x5113:
       // RAM
@@ -171,10 +189,10 @@ export class Mapper005 extends Mapper {
 
     case 0x5120: case 0x5121: case 0x5122: case 0x5123:
     case 0x5124: case 0x5125: case 0x5126: case 0x5127:
-      this.switchChrBank(adr, value, 0)
+      this.switchChrBank(adr, value, false)
       break
     case 0x5128: case 0x5129: case 0x512a: case 0x512b:
-      this.switchChrBank(adr, value, 1)
+      this.switchChrBank(adr, value, true)
       break
 
     case 0x5130:
@@ -202,8 +220,12 @@ export class Mapper005 extends Mapper {
       break
 
     case 0x5204:
-      // this.options.clearIrqRequest(IrqType.EXTERNAL)
-      return (this.ppuInFrame ? 0x40 : 0x00)
+      {
+        const status = (this.irqPending ? 0x80 : 0x00) | (this.ppuInFrame ? 0x40 : 0x00)
+        this.irqPending = false
+        this.options.clearIrqRequest(IrqType.EXTERNAL)
+        return status
+      }
 
     case 0x5205: case 0x5206:  // Unsigned 8x8 to 16 Multiplier
       return ((this.muls[0] * this.muls[1]) >> ((adr - 0x5205) << 3)) & 0xff
@@ -211,97 +233,94 @@ export class Mapper005 extends Mapper {
     return 0
   }
 
-  private switchChrBank(adr: Address, value: Byte, abMode: number) {
-    this.abMode = abMode
+  private switchChrBank(adr: Address, value: Byte, isBg: boolean) {
     const newValue = value | (this.upperChrBit << 8)
     const reg = adr - 0x5120
     if (newValue !== this.chrBanks[reg]) {
       this.chrBanks[reg] = newValue
-      this.updateChrBanks()
+      if (isBg)
+        this.updateChrBanksB()
+      else
+        this.updateChrBanksA()
     }
   }
 
   private updateChrBanks() {
-    const opt = this.options
+    this.updateChrBanksA()
+    this.updateChrBanksB()
+  }
 
-    if (this.abMode === 0) {
-      switch (this.chrMode) {
-      case 0:
-        {
-          const vb = this.chrBanks[11] << 3
-          for (let i = 0; i < 4; ++i)
-            opt.setChrBankOffset(i, vb + i)
-          const va = this.chrBanks[7] << 3
-          for (let i = 0; i < 4; ++i)
-            opt.setChrBankOffset(i + 4, va + i)
-        }
-        break
-      case 1:
-        {
-          const vb = this.chrBanks[11] << 2
-          for (let j = 0; j < 4; ++j)
-            opt.setChrBankOffset(j, vb + j)
-          const va = this.chrBanks[7] << 2
-          for (let j = 0; j < 4; ++j)
-            opt.setChrBankOffset(j + 4, va + j)
-        }
-        break
-      case 2:
-        for (let i = 0; i < 8; i += 4) {
-          const vb = this.chrBanks[9] << 1
-          for (let j = 0; j < 2; ++j)
-            opt.setChrBankOffset(i + j, vb + j)
-          const va = this.chrBanks[5] << 1
-          for (let j = 0; j < 2; ++j)
-            opt.setChrBankOffset(i + 4 + j, va + j)
-        }
-        break
-      case 3:
-        for (let i = 0; i < 4; ++i)
-          opt.setChrBankOffset(i, this.chrBanks[i + 8])
-        for (let i = 0; i < 4; ++i)
-          opt.setChrBankOffset(i + 4, this.chrBanks[i + 4])
-        break
+  private updateChrBanksA() {
+    const opt = this.options
+    switch (this.chrMode) {
+    case 0:
+      {
+        const v = this.chrBanks[7] << 3
+        for (let i = 0; i < 8; ++i)
+          opt.setChrBankOffset(i, v + i)
       }
-    } else {
-      switch (this.chrMode) {
-      case 0:
-        {
-          const va = this.chrBanks[3] << 3
-          for (let i = 0; i < 4; ++i)
-            opt.setChrBankOffset(i, va + i)
-          const vb = this.chrBanks[11] << 3
-          for (let i = 0; i < 4; ++i)
-            opt.setChrBankOffset(i + 4, vb + i)
-        }
-        break
-      case 1:
-        {
-          const va = this.chrBanks[3] << 2
-          for (let j = 0; j < 4; ++j)
-            opt.setChrBankOffset(j, va + j)
-          const vb = this.chrBanks[11] << 2
-          for (let j = 0; j < 4; ++j)
-            opt.setChrBankOffset(j + 4, vb + j)
-        }
-        break
-      case 2:
-        for (let i = 0; i < 8; i += 4) {
-          const va = this.chrBanks[1] << 1
-          for (let j = 0; j < 2; ++j)
-            opt.setChrBankOffset(i + j, va + j)
-          const vb = this.chrBanks[9] << 1
-          for (let j = 0; j < 2; ++j)
-            opt.setChrBankOffset(i + 4 + j, vb + j)
-        }
-        break
-      case 3:
+      break
+    case 1:
+      {
+        const v0 = this.chrBanks[3] << 2
         for (let i = 0; i < 4; ++i)
-          opt.setChrBankOffset(i, this.chrBanks[i])
+          opt.setChrBankOffset(i, v0 + i)
+        const v1 = this.chrBanks[7] << 2
         for (let i = 0; i < 4; ++i)
-          opt.setChrBankOffset(i + 4, this.chrBanks[i + 8])
-        break
+          opt.setChrBankOffset(i + 4, v1 + i)
       }
+      break
+    case 2:
+      for (let i = 0; i < 4; ++i) {
+        const v = this.chrBanks[i * 2 + 1] << 1
+        opt.setChrBankOffset(i * 2, v)
+        opt.setChrBankOffset(i * 2 + 1, v + 1)
+      }
+      break
+    case 3:
+      for (let i = 0; i < 8; ++i)
+        opt.setChrBankOffset(i, this.chrBanks[i])
+      break
+    }
+  }
+
+  private updateChrBanksB() {
+    const opt = this.options
+    switch (this.chrMode) {
+    case 0:
+      {
+        const v = this.chrBanks[11] << 3
+        for (let i = 0; i < 8; ++i)
+          opt.setChrBankOffset(i, v + i, true)
+      }
+      break
+    case 1:
+      {
+        const v = this.chrBanks[11] << 2
+        for (let i = 0; i < 4; ++i) {
+          opt.setChrBankOffset(i, v + i, true)
+          opt.setChrBankOffset(i + 4, v + i, true)
+        }
+      }
+      break
+    case 2:
+      {
+        const v0 = this.chrBanks[9] << 1
+        const v1 = this.chrBanks[11] << 1
+        for (let base = 0; base < 8; base += 4) {
+          opt.setChrBankOffset(base, v0, true)
+          opt.setChrBankOffset(base + 1, v0 + 1, true)
+          opt.setChrBankOffset(base + 2, v1, true)
+          opt.setChrBankOffset(base + 3, v1 + 1, true)
+        }
+      }
+      break
+    case 3:
+      for (let i = 0; i < 4; ++i) {
+        opt.setChrBankOffset(i, this.chrBanks[i + 8], true)
+        opt.setChrBankOffset(i + 4, this.chrBanks[i + 8], true)
+      }
+      break
     }
   }
 

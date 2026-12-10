@@ -46,6 +46,7 @@ export class Fds implements Peripheral {
       setMirrorMode: ppu.setMirrorMode.bind(ppu),
       setMirrorModeBit: ppu.setMirrorModeBit.bind(ppu),
       getPpuRegs: ppu.getRegs.bind(ppu),
+      getVram: ppu.getVram.bind(ppu),
       setChrData: ppu.setChrData.bind(ppu),
       writePpuDirect: ppu.writePpuDirect.bind(ppu),
       setPeripheral: this.nes.setPeripheral.bind(this.nes),

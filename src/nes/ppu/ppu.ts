@@ -144,6 +144,7 @@ export class Ppu {
   private bufferedValue: Byte = 0
   private hevents = new HEvents()
   private hstatusMgr = new HStatusMgr()
+  private separateBgChr = false
 
   private offscreen = new Uint8Array(Const.WIDTH * Const.HEIGHT)
 
@@ -214,6 +215,7 @@ export class Ppu {
   }
 
   public setChrData(chrData: Uint8Array): void {
+    this.separateBgChr = false
     const isRam = !(chrData && chrData.length > 0)
     if (isRam)
       this.chrData = this.vram
@@ -227,12 +229,17 @@ export class Ppu {
       this.setChrBankOffset(i, base + i)
   }
 
-  public setChrBankOffset(bank: number, value: number): void {
+  public setChrBankOffset(bank: number, value: number, isBg = false): void {
     const max = this.chrData.length
     const offset = (value << 10) & (max - 1)
 
     this.incScrollCounter()
-    this.addHevent(HEventType.CHR_BANK_OFFSET, offset, bank)
+    if (isBg) {
+      this.separateBgChr = true
+      this.addHevent(HEventType.CHR_BANK_OFFSET_BG, offset, bank)
+    } else {
+      this.addHevent(HEventType.CHR_BANK_OFFSET, offset, bank)
+    }
   }
 
   public getMirrorMode(): MirrorMode {
@@ -430,7 +437,7 @@ export class Ppu {
     return this.regs
   }
 
-  public getVram(): Readonly<Uint8Array> {
+  public getVram(): Uint8Array {
     return this.vram
   }
 
@@ -477,9 +484,11 @@ export class Ppu {
 
         const scrollX = h.scrollFineX | ((h.scrollCurr & 0x001f) << 3)
         const scrollY = ((h.scrollCurr & 0x7000) >> 12) | ((h.scrollCurr & 0x03e0) >> (5 - 3))
+        const bgChrBankOffset = this.separateBgChr && (h.ppuCtrl & PpuCtrlBit.SPRITE_SIZE) !== 0
+          ? h.chrBankOffsetBg : h.chrBankOffset
 
         this.renderBg(offscreen, scrollX, scrollY, baseNameTable, hline0, hline1, x0,
-                      h.chrBankOffset, h.mirrorModeBit, bgChrStart,
+                      bgChrBankOffset, h.mirrorModeBit, bgChrStart,
                       pixels, colorMask, h.palet)
       }
 

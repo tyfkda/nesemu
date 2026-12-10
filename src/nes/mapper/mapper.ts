@@ -16,10 +16,11 @@ export interface MapperOptions {
   clearIrqRequest(type: IrqType): void
   // PPU
   setChrBank(value: number): void
-  setChrBankOffset(bank: number, value: number): void
+  setChrBankOffset(bank: number, value: number, isBg?: boolean): void
   setMirrorMode(mode: MirrorMode): void
   setMirrorModeBit(bit: Byte): void
   getPpuRegs(): Readonly<Uint8Array>
+  getVram(): Uint8Array
   setChrData(chrData: Uint8Array): void
   writePpuDirect(addr: Address, value: Byte): void
   // Peripheral
