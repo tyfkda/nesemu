@@ -211,6 +211,7 @@ export class Nes {
       setMirrorModeBit: this.ppu.setMirrorModeBit.bind(this.ppu),
       getPpuRegs: this.ppu.getRegs.bind(this.ppu),
       getVram: this.ppu.getVram.bind(this.ppu),
+      setExAttr: this.ppu.setExAttr.bind(this.ppu),
       setChrData: this.ppu.setChrData.bind(this.ppu),
       writePpuDirect: this.ppu.writePpuDirect.bind(this.ppu),
       setPeripheral: this.setPeripheral.bind(this),

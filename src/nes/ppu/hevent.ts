@@ -17,6 +17,7 @@ export const enum HEventType {
   SCROLL_CURR,
   SCROLL_FINE_X,
   PALET,
+  EX_ATTR,
 }
 
 interface HEvent {
@@ -120,6 +121,7 @@ export class HStatus {
   public scrollCurr = 0
   public scrollFineX = 0
   public palet = new Uint8Array(32)
+  public exAttrUpperChr = -1
 
   constructor() {
     this.reset()
@@ -130,6 +132,7 @@ export class HStatus {
     this.ppuMask = 0
     this.scrollCurr = 0
     this.scrollFineX = 0
+    this.exAttrUpperChr = -1
 
     for (let i = 0; i < 8; ++i) {
       this.chrBankOffset[i] = i << 10
@@ -152,6 +155,7 @@ export class HStatus {
     this.scrollFineX = h.scrollFineX
     for (let i = 0; i < 32; ++i)
       this.palet[i] = h.palet[i]
+    this.exAttrUpperChr = h.exAttrUpperChr
   }
 
   public set(type: HEventType, value: number, index: number): boolean {
@@ -197,6 +201,11 @@ export class HStatus {
       if (this.palet[index] === value)
         return false
       this.palet[index] = value
+      break
+    case HEventType.EX_ATTR:
+      if (this.exAttrUpperChr === value)
+        return false
+      this.exAttrUpperChr = value
       break
     default:
       console.error(`ERROR: type=${type}`)

@@ -77,6 +77,7 @@ export class Mapper005 extends Mapper {
     this.prgMode = 3
     this.exramMode = 0
     this.upperChrBit = 0
+    this.updateExAttr()
 
     for (let i = 0; i < 4; ++i)
       this.options.setPrgBank(i, this.maxPrg)
@@ -126,6 +127,7 @@ export class Mapper005 extends Mapper {
 
     this.updatePrgBanks()
     this.updateChrBanks()
+    this.updateExAttr()
   }
 
   public onHblank(hcount: number): void {
@@ -166,6 +168,7 @@ export class Mapper005 extends Mapper {
       break
     case 0x5104:
       this.exramMode = value & 3
+      this.updateExAttr()
       break
     case 0x5105:
       this.options.setMirrorModeBit(value)
@@ -197,6 +200,7 @@ export class Mapper005 extends Mapper {
 
     case 0x5130:
       this.upperChrBit = value & 3
+      this.updateExAttr()
       break
 
     case 0x5203:  // IRQ ScanlineCompare Value
@@ -282,6 +286,10 @@ export class Mapper005 extends Mapper {
         opt.setChrBankOffset(i, this.chrBanks[i])
       break
     }
+  }
+
+  private updateExAttr() {
+    this.options.setExAttr(this.exramMode === 1, this.upperChrBit)
   }
 
   private updateChrBanksB() {

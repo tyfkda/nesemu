@@ -242,6 +242,11 @@ export class Ppu {
     }
   }
 
+  public setExAttr(enabled: boolean, upperChrBit: number): void {
+    this.incScrollCounter()
+    this.addHevent(HEventType.EX_ATTR, enabled ? (upperChrBit & 3) : -1)
+  }
+
   public getMirrorMode(): MirrorMode {
     return this.mirrorMode
   }
@@ -489,7 +494,7 @@ export class Ppu {
 
         this.renderBg(offscreen, scrollX, scrollY, baseNameTable, hline0, hline1, x0,
                       bgChrBankOffset, h.mirrorModeBit, bgChrStart,
-                      pixels, colorMask, h.palet)
+                      pixels, colorMask, h.palet, h.exAttrUpperChr)
       }
 
       // Sprite
@@ -506,7 +511,8 @@ export class Ppu {
   private renderBg(offscreen: Uint8Array, scrollX: number, scrollY: number,
                    baseNameTable: Address, hline0: number, hline1: number, x0: number,
                    chrBankOffset: number[], mirrorModeBit: Byte, chrStart: Address,
-                   pixels: Uint8Array|Uint8ClampedArray, colorMask: number, palet: Uint8Array): void
+                   pixels: Uint8Array|Uint8ClampedArray, colorMask: number, palet: Uint8Array,
+                   exAttrUpperChr: number): void
   {
     scrollX |= 0
     scrollY |= 0
@@ -519,6 +525,9 @@ export class Ppu {
     const W = 8
     const LINE_WIDTH = Const.WIDTH | 0
     const vram = this.vram
+    const useExAttr = exAttrUpperChr >= 0
+    const chrMask = (this.chrData.length - 1) | 0
+    const upperChrOffset = exAttrUpperChr << 18
 
     if (scrollY >= 240)
       scrollY = (scrollY - 256) | 0
@@ -534,18 +543,28 @@ export class Ppu {
         const bx = (bbx + coarseX) & 63
         const ax = bx & 31
 
+        const tileOffset = ax + (ay << 5)
         const nameTable = getNameTable(baseNameTable, bx, by, mirrorModeBit) | 0
-        const name = vram[nameTable + ax + (ay << 5)]
-        const chridx = (name << 4) + chrStart
-        const palShift = (ax & 2) + ((ay & 2) << 1)
-        const atrBlk = (ax >> 2) + ((ay << 1) & 0x0f8)
-        const attributeTable = (nameTable + 0x3c0) | 0
-        const paletHigh = (((vram[attributeTable + atrBlk] >> palShift) & 3) << 2) | 0
+        const name = vram[nameTable + tileOffset]
+        let paletHigh: number
+        let pat: number
+        if (useExAttr) {
+          const ex = vram[0x2800 + tileOffset]
+          paletHigh = ((ex >> 6) & 3) << 2
+          const p = (upperChrOffset + ((ex & 0x3f) << 12) + (name << 4) + (yyy & 7)) & chrMask
+          pat = kStaggered[this.chrData[p]] | (kStaggered[this.chrData[p + 8]] << 1)
+        } else {
+          const chridx = (name << 4) + chrStart
+          const palShift = (ax & 2) + ((ay & 2) << 1)
+          const atrBlk = (ax >> 2) + ((ay << 1) & 0x0f8)
+          const attributeTable = (nameTable + 0x3c0) | 0
+          paletHigh = (((vram[attributeTable + atrBlk] >> palShift) & 3) << 2) | 0
+          pat = getBgPat(this.chrData, chridx, yyy & 7, chrBankOffset)
+        }
 
         const px0 = (bbx * W - fineX) | 0
         const pxStart = Math.max(x0 - px0, 0) | 0
         const pxEnd = Math.min(Const.WIDTH - px0, W) | 0
-        const pat = getBgPat(this.chrData, chridx, yyy & 7, chrBankOffset)
         for (let px = pxStart; px < pxEnd; ++px) {
           const xx = (px + px0) | 0
           let pal = ((pat >> ((W - 1) * 2 - (px << 1))) & 3) | 0

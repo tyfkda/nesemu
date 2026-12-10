@@ -21,6 +21,7 @@ export interface MapperOptions {
   setMirrorModeBit(bit: Byte): void
   getPpuRegs(): Readonly<Uint8Array>
   getVram(): Uint8Array
+  setExAttr(enabled: boolean, upperChrBit: number): void
   setChrData(chrData: Uint8Array): void
   writePpuDirect(addr: Address, value: Byte): void
   // Peripheral
