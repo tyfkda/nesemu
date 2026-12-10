@@ -3,7 +3,7 @@
 import {IrqType} from '../cpu/cpu'
 import {Mapper, MapperOptions} from './mapper'
 import {PpuReg, PpuMaskBit} from '../ppu/types'
-import {VBlank} from '../const'
+import {Const} from '../const'
 import {Address, Byte} from '../types'
 import {Util} from '../../util/util'
 
@@ -20,6 +20,7 @@ export class Mapper005 extends Mapper {
   private irqHlineEnable = false
   private irqHlineCompare = -1
   private irqHlineCounter = -1
+  private irqPending = false
   private ppuInFrame = false
   private muls = new Uint8Array([0xff, 0xff])
 
@@ -68,6 +69,7 @@ export class Mapper005 extends Mapper {
   public reset(): void {
     this.irqHlineEnable = false
     this.irqHlineCompare = this.irqHlineCounter = -1
+    this.irqPending = false
     this.prgMode = 3
 
     for (let i = 0; i < 4; ++i)
@@ -88,6 +90,7 @@ export class Mapper005 extends Mapper {
       irqHlineEnable: this.irqHlineEnable,
       irqHlineCompare: this.irqHlineCompare,
       irqHlineCounter: this.irqHlineCounter,
+      irqPending: this.irqPending,
       exram: Util.convertUint8ArrayToBase64String(this.exram),
       muls: Array.from(this.muls),
     })
@@ -114,19 +117,33 @@ export class Mapper005 extends Mapper {
     this.irqHlineEnable = saveData.irqHlineEnable
     this.irqHlineCompare = saveData.irqHlineCompare
     this.irqHlineCounter = saveData.irqHlineCounter
+    this.irqPending = saveData.irqPending ?? false
 
     this.updatePrgBanks()
     this.updateChrBanks()
   }
 
   public onHblank(hcount: number): void {
-    // http://bobrost.com/nes/files/mmc3irqs.txt
+    // https://www.nesdev.org/wiki/MMC5#Scanline_Detection_and_Scanline_IRQ
     // Note: BGs OR sprites MUST be enabled in $2001 (bits 3 and 4)
-    // in order for the countdown to occur.
+    // in order for the scanline counter to increment.
     const regs = this.options.getPpuRegs()
-    this.ppuInFrame = hcount < VBlank.NMI && (regs[PpuReg.MASK] & (PpuMaskBit.SHOW_SPRITE | PpuMaskBit.SHOW_BG)) !== 0
-    if (this.ppuInFrame && this.irqHlineEnable && this.irqHlineCompare === hcount && hcount !== 0) {
-      this.options.requestIrq(IrqType.EXTERNAL)
+    const inFrame = hcount < Const.HEIGHT && (regs[PpuReg.MASK] & (PpuMaskBit.SHOW_SPRITE | PpuMaskBit.SHOW_BG)) !== 0
+    if (!inFrame) {
+      this.ppuInFrame = false
+      this.irqPending = false
+      this.irqHlineCounter = 0
+      return
+    }
+    if (!this.ppuInFrame) {
+      this.ppuInFrame = true
+      this.irqHlineCounter = 0
+      return
+    }
+    if (++this.irqHlineCounter === this.irqHlineCompare && this.irqHlineCompare !== 0) {
+      this.irqPending = true
+      if (this.irqHlineEnable)
+        this.options.requestIrq(IrqType.EXTERNAL)
     }
   }
 
@@ -169,6 +186,8 @@ export class Mapper005 extends Mapper {
       break
     case 0x5204:  // Scanline IRQ Status
       this.irqHlineEnable = (value & 0x80) !== 0
+      if (this.irqHlineEnable && this.irqPending)
+        this.options.requestIrq(IrqType.EXTERNAL)
       break
 
     case 0x5205: case 0x5206:  // Unsigned 8x8 to 16 Multiplier
