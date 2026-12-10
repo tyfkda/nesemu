@@ -307,6 +307,7 @@ export class Ppu {
     case PpuReg.MASK:
       this.incScrollCounter()
       this.addHevent(HEventType.PPU_MASK, this.regs[PpuReg.MASK])
+      this.updateCoarseX()
       break
     case PpuReg.OAMDATA:
       {
@@ -331,6 +332,7 @@ export class Ppu {
       if (this.latch === 0) {
         this.ppuAddr = (this.ppuAddr & ~0x7f00) | ((value & 0x3f) << 8)
       } else {
+        this.incScrollCounter()
         this.ppuAddr = (this.ppuAddr & ~0x00ff) | value
 
         this.addHevent(HEventType.SCROLL_CURR, this.ppuAddr)
