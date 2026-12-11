@@ -416,11 +416,13 @@ export class FdsMapper extends Mapper {
 
   private writtenData = new WrittenData()
   private autoSwapper: FdsAutoSwapper
+  private accessingDisk = false
 
   private audio = new FdsAudio()
 
   public constructor(private biosData: Uint8Array, options: MapperOptions,
-                     readMemory: (adr: Address) => Byte)
+                     readMemory: (adr: Address) => Byte,
+                     private onDiskAccessChanged: (accessing: boolean) => void)
   {
     super(options)
 
@@ -475,6 +477,7 @@ export class FdsMapper extends Mapper {
     this.gapEnded = false
     this.delay = 0
     this.autoSwapper.reset()
+    this.updateAccessingDisk()
   }
 
   public setImage(image: Uint8Array): boolean {
@@ -488,6 +491,7 @@ export class FdsMapper extends Mapper {
 
     this.writtenData.initialize()
     this.autoSwapper.reset()
+    this.updateAccessingDisk()
 
     return true
   }
@@ -559,6 +563,7 @@ export class FdsMapper extends Mapper {
 
             if (this.headPointer >= this.image!.length) {
               this.regs[Reg.FDS_CTRL] &= ~FdsCtrl.MOTOR_ON
+              this.updateAccessingDisk()
             }
 
             this.options.requestIrq(IrqType.FDS)
@@ -585,11 +590,13 @@ export class FdsMapper extends Mapper {
   public eject(): void {
     delete this.image
     this.headPointer = 0
+    this.updateAccessingDisk()
   }
 
   public setSide(side: number): void {
     this.currentSide = side % this.diskSideImages.length
     this.image = this.diskSideImages[this.currentSide]
+    this.updateAccessingDisk()
     // this.reset()
   }
 
@@ -708,6 +715,7 @@ export class FdsMapper extends Mapper {
         this.endOfHead = true
         this.scanningDisk = false
       }
+      this.updateAccessingDisk()
       this.options.clearIrqRequest(IrqType.FDS)
       break
     default:
@@ -751,6 +759,19 @@ export class FdsMapper extends Mapper {
     ++this.headPointer
     if (this.headPointer >= this.image!.length) {
       this.regs[Reg.FDS_CTRL] &= ~FdsCtrl.MOTOR_ON
+      this.updateAccessingDisk()
+    }
+  }
+
+  private updateAccessingDisk(): void {
+    const ctrl = this.regs[Reg.FDS_CTRL]
+    const accessing = (this.image != null &&
+                       (ctrl & FdsCtrl.MOTOR_ON) !== 0 &&
+                       (ctrl & FdsCtrl.TRANSFER_RESET) === 0 &&
+                       (ctrl & (FdsCtrl.READ_WRITE_START | FdsCtrl.ENABLE_IRQ_WHEN_DRIVE_READY)) !== 0)
+    if (accessing !== this.accessingDisk) {
+      this.accessingDisk = accessing
+      this.onDiskAccessChanged(accessing)
     }
   }
 }

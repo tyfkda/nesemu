@@ -28,7 +28,9 @@ export class Fds implements Peripheral {
   private ioMap = new Map<number, (adr: Address, value?: Byte) => any>()
   private cartridge: FdsDummyCartridge
 
-  constructor(biosData: Uint8Array, private nes: Nes) {
+  constructor(biosData: Uint8Array, private nes: Nes,
+              onDiskAccessChanged: (accessing: boolean) => void)
+  {
     this.cartridge = new FdsDummyCartridge()
 
     const bus = this.nes.getBus()
@@ -51,7 +53,7 @@ export class Fds implements Peripheral {
       setChrData: ppu.setChrData.bind(ppu),
       writePpuDirect: ppu.writePpuDirect.bind(ppu),
       setPeripheral: this.nes.setPeripheral.bind(this.nes),
-    }, bus.read8.bind(bus))
+    }, bus.read8.bind(bus), onDiskAccessChanged)
     this.nes.setMapper(this.mapper)
 
     {

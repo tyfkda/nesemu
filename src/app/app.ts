@@ -17,6 +17,7 @@ import {Wnd} from '../wnd/wnd'
 import * as Pubsub from '../util/pubsub'
 
 const MAX_ELAPSED_TIME = 1000 / 15
+const FDS_FAST_FORWARD_SCALE = 10
 
 function sramKey(fileName: string): string {
   return `sram/${fileName}`
@@ -56,6 +57,7 @@ export class App {
   protected screenWnd: ScreenWnd
 
   protected fds?: Fds
+  protected extraTimeScale = 1
 
   public static create(wndMgr: WindowManager, option: Option, nes: Nes): App {
     return new App(wndMgr, option, nes)
@@ -139,7 +141,8 @@ export class App {
   }
 
   public bootDiskBios(biosData: Uint8Array): boolean {
-    this.fds = new Fds(biosData, this.nes)
+    this.fds = new Fds(biosData, this.nes,
+                       accessing => this.setExtraTimeScale(accessing ? FDS_FAST_FORWARD_SCALE : 1))
     this.cartridge = this.fds.getCartridge()
 
     this.setupAudioManager()
@@ -458,9 +461,13 @@ export class App {
       this.nes.setPadStatus(i, pad)
     }
 
-    const et = Math.min(elapsedTime, MAX_ELAPSED_TIME) * GlobalSetting.emulationSpeed * this.screenWnd.getTimeScale()
+    const et = Math.min(elapsedTime, MAX_ELAPSED_TIME) * GlobalSetting.emulationSpeed * this.screenWnd.getTimeScale() * this.extraTimeScale
 
     this.nes.runMilliseconds(et)
+  }
+
+  protected setExtraTimeScale(scale: number): void {
+    this.extraTimeScale = scale
   }
 
   protected render(): void {
