@@ -63,6 +63,197 @@ const enum DriveStatus {
   DISK_PROTECTED    = 1 << 2,
 }
 
+const enum AutoSwapState {
+  IDLE,
+  WAIT_EJECT_ACK,
+  WAIT_INSERT,
+}
+
+const CHECK_DISK_HEADER_ADDR = 0xe445
+const DISK_ID_OFFSET = 0x0f
+const DISK_ID_LENGTH = 10
+const AUTO_SWAP_EJECT_TIMEOUT_FRAMES = 180
+const AUTO_SWAP_INSERT_DELAY_FRAMES = 60
+const AUTO_SWAP_TIGHT_POLL_READS = 4
+const AUTO_SWAP_TIGHT_POLL_FRAMES = 20
+const AUTO_SWAP_SLOW_POLL_SPAN_FRAMES = 60
+const AUTO_SWAP_SLOW_POLL_EVENTS = 3
+const AUTO_SWAP_POLL_RESET_GAP_FRAMES = 90
+const AUTO_SWAP_RETRY_COOLDOWN_FRAMES = 120
+
+type FdsAutoSwapperOptions = {
+  getSideCount: () => number
+  getCurrentSide: () => number
+  isDiskInserted: () => boolean
+  readSideByte: (side: number, addr: number) => Byte | undefined
+  readMemory: (adr: Address) => Byte
+  eject: () => void
+  setSide: (side: number) => void
+  resetHead: () => void
+}
+
+class FdsAutoSwapper {
+  private state = AutoSwapState.IDLE
+  private delayFrames = 0
+  private driveStatusReadsInFrame = 0
+  private tightPollFrames = 0
+  private driveStatusPollEvents = 0
+  private pollSpanFrames = 0
+  private framesSinceLastDriveStatusRead = 0
+  private diskAccessedInFrame = false
+  private hasAccessedDisk = false
+  private slowSwapRetriesWithoutAccess = 0
+  private cooldownFrames = 0
+
+  public constructor(private options: FdsAutoSwapperOptions) {}
+
+  public reset(): void {
+    this.state = AutoSwapState.IDLE
+    this.delayFrames = 0
+    this.driveStatusReadsInFrame = 0
+    this.tightPollFrames = 0
+    this.driveStatusPollEvents = 0
+    this.pollSpanFrames = 0
+    this.framesSinceLastDriveStatusRead = 0
+    this.diskAccessedInFrame = false
+    this.hasAccessedDisk = false
+    this.slowSwapRetriesWithoutAccess = 0
+    this.cooldownFrames = 0
+  }
+
+  public onDiskDataAccess(): void {
+    this.diskAccessedInFrame = true
+    this.hasAccessedDisk = true
+    this.slowSwapRetriesWithoutAccess = 0
+  }
+
+  public onDriveStatusRead(): void {
+    ++this.driveStatusReadsInFrame
+    if (this.state === AutoSwapState.WAIT_EJECT_ACK) {
+      this.state = AutoSwapState.WAIT_INSERT
+      this.delayFrames = AUTO_SWAP_INSERT_DELAY_FRAMES
+    }
+  }
+
+  public onBiosRead(adr: Address): void {
+    if (adr === CHECK_DISK_HEADER_ADDR)
+      this.onCheckDiskHeader()
+  }
+
+  public onFrame(): void {
+    const reads = this.driveStatusReadsInFrame
+    const accessed = this.diskAccessedInFrame
+    this.driveStatusReadsInFrame = 0
+    this.diskAccessedInFrame = false
+
+    const sideCount = this.options.getSideCount()
+    if (sideCount <= 1)
+      return
+
+    if (this.state === AutoSwapState.WAIT_EJECT_ACK) {
+      if (--this.delayFrames <= 0) {
+        this.state = AutoSwapState.WAIT_INSERT
+        this.delayFrames = AUTO_SWAP_INSERT_DELAY_FRAMES
+      }
+      return
+    }
+
+    if (this.state === AutoSwapState.WAIT_INSERT) {
+      if (--this.delayFrames <= 0) {
+        this.options.setSide((this.options.getCurrentSide() + 1) % sideCount)
+        this.clearPollState()
+        this.cooldownFrames = AUTO_SWAP_RETRY_COOLDOWN_FRAMES
+      }
+      return
+    }
+
+    if (!this.options.isDiskInserted() || accessed) {
+      this.clearPollState()
+      return
+    }
+
+    if (this.cooldownFrames > 0)
+      --this.cooldownFrames
+
+    if (reads > 0) {
+      this.framesSinceLastDriveStatusRead = 0
+      ++this.driveStatusPollEvents
+      ++this.pollSpanFrames
+      this.tightPollFrames = reads >= AUTO_SWAP_TIGHT_POLL_READS ? this.tightPollFrames + 1 : 0
+    } else {
+      this.tightPollFrames = 0
+      if (this.driveStatusPollEvents > 0) {
+        ++this.pollSpanFrames
+        if (++this.framesSinceLastDriveStatusRead > AUTO_SWAP_POLL_RESET_GAP_FRAMES) {
+          this.driveStatusPollEvents = 0
+          this.pollSpanFrames = 0
+        }
+      }
+      return
+    }
+
+    const tightTrigger = this.tightPollFrames >= AUTO_SWAP_TIGHT_POLL_FRAMES
+    const slowTrigger = (this.hasAccessedDisk &&
+                         this.cooldownFrames === 0 &&
+                         this.slowSwapRetriesWithoutAccess < sideCount &&
+                         this.pollSpanFrames >= AUTO_SWAP_SLOW_POLL_SPAN_FRAMES &&
+                         this.driveStatusPollEvents >= AUTO_SWAP_SLOW_POLL_EVENTS)
+    if (tightTrigger || slowTrigger) {
+      if (!tightTrigger)
+        ++this.slowSwapRetriesWithoutAccess
+      this.options.eject()
+      this.clearPollState()
+      this.state = AutoSwapState.WAIT_EJECT_ACK
+      this.delayFrames = AUTO_SWAP_EJECT_TIMEOUT_FRAMES
+    }
+  }
+
+  private clearPollState(): void {
+    this.state = AutoSwapState.IDLE
+    this.tightPollFrames = 0
+    this.driveStatusPollEvents = 0
+    this.pollSpanFrames = 0
+  }
+
+  private matchesDiskId(side: number, expected: Uint8Array): boolean {
+    for (let i = 0; i < DISK_ID_LENGTH; ++i) {
+      const exp = expected[i]
+      if (exp !== 0xff && exp !== this.options.readSideByte(side, DISK_ID_OFFSET + i))
+        return false
+    }
+    return true
+  }
+
+  // Intercept FDS BIOS CheckDiskHeader ($E445) to directly switch to the requested disk/side.
+  private onCheckDiskHeader(): void {
+    const sideCount = this.options.getSideCount()
+    if (sideCount <= 1 || !this.options.isDiskInserted())
+      return
+
+    const ptr = this.options.readMemory(0x00) | (this.options.readMemory(0x01) << 8)
+    // Avoid reading I/O registers ($2000-$5fff) which may have side effects.
+    if ((ptr >= 0x2000 && ptr < 0x6000) || ptr + DISK_ID_LENGTH > 0x10000)
+      return
+
+    const expected = new Uint8Array(DISK_ID_LENGTH)
+    for (let i = 0; i < DISK_ID_LENGTH; ++i)
+      expected[i] = this.options.readMemory(ptr + i)
+
+    const currentSide = this.options.getCurrentSide()
+    if (this.matchesDiskId(currentSide, expected))
+      return
+
+    for (let side = 0; side < sideCount; ++side) {
+      if (side !== currentSide && this.matchesDiskId(side, expected)) {
+        this.options.setSide(side)
+        this.options.resetHead()
+        this.clearPollState()
+        return
+      }
+    }
+  }
+}
+
 // const EXTERNAL_CONNECTOR_R_BATTERY_GOOD = 1 << 7
 
 // Insert CRC info...
@@ -224,17 +415,44 @@ export class FdsMapper extends Mapper {
   private readData = 0
 
   private writtenData = new WrittenData()
+  private autoSwapper: FdsAutoSwapper
 
   private audio = new FdsAudio()
 
-  public constructor(private biosData: Uint8Array, options: MapperOptions) {
+  public constructor(private biosData: Uint8Array, options: MapperOptions,
+                     readMemory: (adr: Address) => Byte)
+  {
     super(options)
+
+    this.autoSwapper = new FdsAutoSwapper({
+      getSideCount: () => this.diskSideImages.length,
+      getCurrentSide: () => this.currentSide,
+      isDiskInserted: () => this.image != null,
+      readSideByte: (side, addr) => {
+        const sideImage = this.diskSideImages[side]
+        if (sideImage == null || addr < 0 || addr >= sideImage.length)
+          return undefined
+        return this.writtenData.read(side, addr) ?? sideImage[addr]
+      },
+      readMemory,
+      eject: () => this.eject(),
+      setSide: side => this.setSide(side),
+      resetHead: () => {
+        this.headPointer = 0
+        this.endOfHead = true
+        this.scanningDisk = false
+        this.gapEnded = false
+      },
+    })
 
     this.options.setChrData(Uint8Array.from([]))
     this.options.setMirrorMode(MirrorMode.HORZ)
 
     // BIOS ROM
-    this.options.setReadMemory(0xe000, 0xffff, adr => this.biosData[adr - 0xe000])
+    this.options.setReadMemory(0xe000, 0xffff, adr => {
+      this.autoSwapper.onBiosRead(adr)
+      return this.biosData[adr - 0xe000]
+    })
 
     // PRG RAM
     this.ram.fill(0xbf)
@@ -256,6 +474,7 @@ export class FdsMapper extends Mapper {
     this.scanningDisk = false
     this.gapEnded = false
     this.delay = 0
+    this.autoSwapper.reset()
   }
 
   public setImage(image: Uint8Array): boolean {
@@ -268,6 +487,7 @@ export class FdsMapper extends Mapper {
     this.currentSide = 0
 
     this.writtenData.initialize()
+    this.autoSwapper.reset()
 
     return true
   }
@@ -276,7 +496,10 @@ export class FdsMapper extends Mapper {
     return this.diskSideImages.length
   }
 
-  public onHblank(_hcount: number): void {
+  public onHblank(hcount: number): void {
+    if (hcount === 0)
+      this.autoSwapper.onFrame()
+
     if ((this.regs[Reg.IRQ_CTRL] & IrqCtrl.ENABLED) !== 0 &&
         (this.regs[Reg.MASTER_IO_ENABLE] & MasterIoEnable.DISK) !== 0) {
       this.irqCounter -= 111  // TODO: Calculate
@@ -425,6 +648,7 @@ export class FdsMapper extends Mapper {
       }
     case Read.READ_DATA:
       {
+        this.autoSwapper.onDiskDataAccess()
         const result = this.readData
         this.transferComplete = false
         this.options.clearIrqRequest(IrqType.FDS)
@@ -432,6 +656,7 @@ export class FdsMapper extends Mapper {
       }
     case Read.DRIVE_STATUS:
       {
+        this.autoSwapper.onDriveStatusRead()
         let val = (DriveStatus.DISK_NOT_INSERTED | DriveStatus.DISK_NOT_READY |
                    DriveStatus.DISK_PROTECTED)
         if (this.image != null) {
@@ -472,6 +697,7 @@ export class FdsMapper extends Mapper {
       }
       break
     case Reg.WRITE_DATA:
+      this.autoSwapper.onDiskDataAccess()
       this.transferComplete = false
       this.options.clearIrqRequest(IrqType.FDS)
       break

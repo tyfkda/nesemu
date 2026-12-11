@@ -162,8 +162,6 @@ export class App {
     const result = this.fds.setImage(diskData)
     if (result) {
       this.loadWrittenDiskImage()
-
-      this.screenWnd.createFdsCtrlWnd(this.fds)
       this.wndMgr.moveToTop(this.screenWnd)
     }
     return result

@@ -18,8 +18,6 @@ import {GamepadManager} from '../util/gamepad_manager'
 import {Keyboard as NesKeyboard, KeyType} from '../nes/peripheral/keyboard'
 import {RegisterWnd, RamWnd, TraceWnd, ControlWnd} from './debug_wnd'
 import {FpsWnd, PaletWnd, NameTableWnd, PatternTableWnd, AudioWnd} from './other_wnd'
-import {Fds} from '../nes/fds/fds'
-import {FdsCtrlWnd} from './fds_ctrl_wnd'
 
 import * as Pubsub from '../util/pubsub'
 
@@ -43,7 +41,6 @@ const enum WndType {
   TRACE,
   CONTROL,
   FPS,
-  FDS_CTRL,
 }
 
 const kKeyMapping: {[key: string]: KeyType} = {
@@ -451,12 +448,6 @@ export class ScreenWnd extends Wnd {
 
   public render(): void {
     this.scaler.render(this.nes)
-  }
-
-  public createFdsCtrlWnd(fds: Fds): boolean {
-    return this.createSubWnd(WndType.FDS_CTRL, () => {
-      return new FdsCtrlWnd(this.wndMgr, fds)
-    })
   }
 
   public setKeyboard(nesKeyboard: NesKeyboard): void {
