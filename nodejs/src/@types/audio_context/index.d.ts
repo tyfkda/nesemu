@@ -32,6 +32,14 @@ interface DelayNode extends AudioNode {
   delayTime: AudioParam
 }
 
+interface DynamicsCompressorNode extends AudioNode {
+  threshold: AudioParam
+  knee: AudioParam
+  ratio: AudioParam
+  attack: AudioParam
+  release: AudioParam
+}
+
 interface ScriptProcessorNode extends AudioNode {
   onaudioprocess: Function
 }
@@ -55,6 +63,7 @@ interface AudioContext {
   createOscillator(): OscillatorNode
   createPeriodicWave(real: Float32Array, imag: Float32Array): PeriodicWave
   createDelay(): DelayNode
+  createDynamicsCompressor(): DynamicsCompressorNode
   createScriptProcessor(size: number, a: number, b: number): ScriptProcessorNode
 
   // Additional method:

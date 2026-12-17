@@ -125,6 +125,23 @@ export class DelayNode extends AudioNode {
   }
 }
 
+export class DynamicsCompressorNode extends AudioNode {
+  public threshold = new AudioParam(-24)
+  public knee = new AudioParam(30)
+  public ratio = new AudioParam(12)
+  public attack = new AudioParam(0.003)
+  public release = new AudioParam(0.25)
+
+  public sample(counter: number, sampleRate: number): number {
+    let value = 0
+    const nodes = this.inNodes
+    for (let i = 0; i < nodes.length; ++i)
+      value += nodes[i].sample(counter, sampleRate)
+    // Clamp to [-1, 1] as a simple limiter.
+    return Math.max(-1, Math.min(1, value))
+  }
+}
+
 class OutputBuffer<T> {
   constructor(public buffer: T[]) {}
 
@@ -233,6 +250,10 @@ export class AudioContext {
 
   public createDelay(): DelayNode {
     return new DelayNode(this)
+  }
+
+  public createDynamicsCompressor(): DynamicsCompressorNode {
+    return new DynamicsCompressorNode(this)
   }
 
   public createScriptProcessor(size: number, a: number, b: number): ScriptProcessorNode {
