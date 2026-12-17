@@ -12,6 +12,7 @@ export abstract class AudioManager {
   protected static masterGainNode: GainNode
   protected static limiterNode: DynamicsCompressorNode
   protected static masterVolume = 1.0
+  protected static muted = false
 
   protected channels = new Array<SoundChannel>()
   protected dmcChannelIndex = -1
@@ -35,8 +36,7 @@ export abstract class AudioManager {
       const context = new audioContextClass() as AudioContext
       AudioManager.context = context
       AudioManager.masterGainNode = context.createGain()
-      AudioManager.masterGainNode.gain.setValueAtTime(
-        AudioManager.masterVolume * GLOBAL_MASTER_VOLUME, context.currentTime)
+      AudioManager.updateMasterGain()
 
       const limiter = context.createDynamicsCompressor()
       limiter.threshold.setValueAtTime(-1.0, context.currentTime)
@@ -56,10 +56,21 @@ export abstract class AudioManager {
   public static setMasterVolume(volume: number): void {
     AudioManager.checkSetUpCalled()
     AudioManager.masterVolume = volume
+    AudioManager.updateMasterGain()
+  }
 
+  public static setMuted(muted: boolean): void {
+    AudioManager.checkSetUpCalled()
+    AudioManager.muted = muted
+    AudioManager.updateMasterGain()
+  }
+
+  private static updateMasterGain(): void {
     const context = AudioManager.context
-    if (context)
-      AudioManager.masterGainNode.gain.setValueAtTime(volume * GLOBAL_MASTER_VOLUME, context.currentTime)
+    if (context) {
+      const gain = AudioManager.muted ? 0 : AudioManager.masterVolume * GLOBAL_MASTER_VOLUME
+      AudioManager.masterGainNode.gain.setValueAtTime(gain, context.currentTime)
+    }
   }
 
   private static checkSetUpCalled(): void {

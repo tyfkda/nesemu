@@ -402,20 +402,16 @@ class Main {
 
   private onFocusChanged(focused: boolean): void {
     this.focused = focused
-    this.updateVolume()
+    this.updateMute()
   }
 
   private setMuted(muted: boolean): void {
     this.muted = muted
-    this.updateVolume()
+    this.updateMute()
   }
 
-  private updateVolume(): void {
-    if (this.focused && !this.muted) {
-      AudioManager.setMasterVolume(GlobalSetting.volume)
-    } else {
-      AudioManager.setMasterVolume(0)
-    }
+  private updateMute(): void {
+    AudioManager.setMuted(!this.focused || this.muted)
   }
 }
 
