@@ -419,9 +419,7 @@ export class Ppu {
   }
 
   public render(pixels: Uint8Array | Uint8ClampedArray): void {
-    const greyscale = (this.regs[PpuReg.MASK] & PpuMaskBit.GREYSCALE) !== 0
-    const colorMask = greyscale ? 0x30 : 0x3f
-    this.renderOffscreen(this.offscreen, pixels, colorMask)
+    this.renderOffscreen(this.offscreen, pixels)
   }
 
   public writePpuDirect(addr: Address, value: Byte): void {
@@ -459,7 +457,7 @@ export class Ppu {
   }
 
   private renderOffscreen(offscreen: Uint8Array,
-                          pixels: Uint8Array|Uint8ClampedArray, colorMask: number): void
+                          pixels: Uint8Array|Uint8ClampedArray): void
   {
     offscreen.fill(0)
 
@@ -474,6 +472,8 @@ export class Ppu {
       const hline1 = this.hevents.getEvent(i + 1).hcount
       if (hline0 >= hline1)
         continue
+
+      const colorMask = (h.ppuMask & PpuMaskBit.GREYSCALE) !== 0 ? 0x30 : 0x3f
 
       // BG
       if ((h.ppuMask & PpuMaskBit.SHOW_BG) === 0) {
@@ -499,11 +499,12 @@ export class Ppu {
 
       // Sprite
       if ((h.ppuMask & PpuMaskBit.SHOW_SPRITE) !== 0) {
-        if ((h.ppuCtrl & PpuCtrlBit.SPRITE_SIZE) === 0)
+        const isSprite8x16 = (h.ppuCtrl & PpuCtrlBit.SPRITE_SIZE) !== 0
+        if (!isSprite8x16)
           sprChrStart = (h.ppuCtrl & PpuCtrlBit.SPRITE_PATTERN_TABLE_ADDRESS) << 9
         const x0 = (h.ppuMask & PpuMaskBit.SHOW_SPRITE_LEFT_8PX) ? 0 : 8
         this.renderSprite(offscreen, hline0, hline1, x0, h.chrBankOffset, sprChrStart,
-                          pixels, colorMask, h.palet)
+                          isSprite8x16, pixels, colorMask, h.palet)
       }
     }
   }
@@ -585,12 +586,8 @@ export class Ppu {
     }
   }
 
-  private isSprite8x16(): boolean {
-    return (this.regs[PpuReg.CTRL] & PpuCtrlBit.SPRITE_SIZE) !== 0
-  }
-
   private renderSprite(offscreen: Uint8Array, hline0: number, hline1: number, x0: number,
-                       chrBankOffset: number[], chrStart: Address,
+                       chrBankOffset: number[], chrStart: Address, isSprite8x16: boolean,
                        pixels: Uint8Array|Uint8ClampedArray, colorMask: number, palet: Uint8Array): void
   {
     const W = 8
@@ -598,7 +595,6 @@ export class Ppu {
     const PALET = 0x03
 
     const oam = this.oam
-    const isSprite8x16 = this.isSprite8x16()
     const sh = isSprite8x16 ? 16 : 8
 
     for (let h = hline0; h < hline1; ++h) {
@@ -676,7 +672,7 @@ export class Ppu {
   private getNonEmptySprite0Line(): number {
     const oam = this.oam
     const chrStart = this.getSpritePatternTableAddress()
-    const isSprite8x16 = this.isSprite8x16()
+    const isSprite8x16 = (this.regs[PpuReg.CTRL] & PpuCtrlBit.SPRITE_SIZE) !== 0
     const h = isSprite8x16 ? 16 : 8
     const index = oam[OamElem.INDEX]
     const attr = oam[OamElem.ATTR]
