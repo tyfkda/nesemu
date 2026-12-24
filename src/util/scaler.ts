@@ -26,12 +26,18 @@ function clearCanvasImage(imageData: ImageData): void {
 
 export abstract class Scaler {
   protected canvas: HTMLCanvasElement
+  protected context: CanvasRenderingContext2D
+  protected imageData: ImageData
 
   public getCanvas(): HTMLCanvasElement {
     return this.canvas
   }
 
-  public abstract render(imageData: ImageData): void
+  public abstract scale(orgImageData: ImageData): void
+
+  public render(): void {
+    this.context.putImageData(this.imageData, 0, 0)
+  }
 
   public reset(): void {
     DomUtil.clearCanvas(this.canvas)
@@ -39,26 +45,23 @@ export abstract class Scaler {
 }
 
 export class NearestNeighborScaler extends Scaler {
-  private context: CanvasRenderingContext2D
-
   public constructor() {
     super()
 
     this.canvas = createCanvas(WIDTH, HEIGHT)
     this.context = DomUtil.getCanvasContext2d(this.canvas)
+    this.imageData = this.context.getImageData(0, 0, this.canvas.width, this.canvas.height)
+    clearCanvasImage(this.imageData)
 
     this.canvas.classList.add('pixelated')
   }
 
-  public render(imageData: ImageData): void {
-    this.context.putImageData(imageData, 0, 0)
+  public scale(imageData: ImageData): void {
+    this.imageData = imageData
   }
 }
 
 export class ScanlineScaler extends Scaler {
-  private context: CanvasRenderingContext2D
-  private imageData: ImageData
-
   public constructor() {
     super()
 
@@ -68,7 +71,7 @@ export class ScanlineScaler extends Scaler {
     clearCanvasImage(this.imageData)
   }
 
-  public render(orgImageData: ImageData): void {
+  public scale(orgImageData: ImageData): void {
     // Copy per scanline
     const src = orgImageData.data
     const dst = this.imageData.data
@@ -95,15 +98,10 @@ export class ScanlineScaler extends Scaler {
         di += 4
       }
     }
-
-    this.context.putImageData(this.imageData, 0, 0)
   }
 }
 
 export class CrtScaler extends Scaler {
-  private context: CanvasRenderingContext2D
-  private imageData: ImageData
-
   public constructor() {
     super()
 
@@ -113,7 +111,7 @@ export class CrtScaler extends Scaler {
     clearCanvasImage(this.imageData)
   }
 
-  public render(orgImageData: ImageData): void {
+  public scale(orgImageData: ImageData): void {
     // Copy per scanline
     const src = orgImageData.data
     const dst = this.imageData.data
@@ -143,16 +141,11 @@ export class CrtScaler extends Scaler {
         di += 4 * 3
       }
     }
-
-    this.context.putImageData(this.imageData, 0, 0)
   }
 }
 
 // EPX: https://en.wikipedia.org/wiki/Pixel-art_scaling_algorithms#EPX/Scale2%C3%97/AdvMAME2%C3%97
 export class EpxScaler extends Scaler {
-  private context: CanvasRenderingContext2D
-  private imageData: ImageData
-
   public constructor() {
     super()
 
@@ -162,7 +155,7 @@ export class EpxScaler extends Scaler {
     clearCanvasImage(this.imageData)
   }
 
-  public render(orgImageData: ImageData): void {
+  public scale(orgImageData: ImageData): void {
     const src = orgImageData.data
     const dst = this.imageData.data
     for (let y = 0; y < HEIGHT; ++y) {
@@ -208,7 +201,5 @@ export class EpxScaler extends Scaler {
         dst[di + (6 + WIDTH * 8)] =  d4        & 0xff
       }
     }
-
-    this.context.putImageData(this.imageData, 0, 0)
   }
 }

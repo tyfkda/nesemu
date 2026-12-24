@@ -242,6 +242,7 @@ export class ScreenWnd extends Wnd {
         switch (type) {
         case AppEvent.Type.RENDER:
           this.nes.render(this.imageData.data)
+          this.scaler.scale(this.imageData)
           this.renderOk = true
           this.repeatBtnFrame = !this.repeatBtnFrame
           break
@@ -488,7 +489,7 @@ export class ScreenWnd extends Wnd {
   }
 
   public render(): void {
-    this.scaler.render(this.imageData)
+    this.scaler.render()
   }
 
   public setKeyboard(nesKeyboard: NesKeyboard): void {
@@ -887,6 +888,7 @@ export class ScreenWnd extends Wnd {
       return
     GlobalSetting.scaler = type
     this.setScaler(type)
+    this.scaler.scale(this.imageData)
     this.render()
   }
 
