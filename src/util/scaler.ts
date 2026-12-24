@@ -17,7 +17,7 @@ function createCanvas(width: number, height: number): HTMLCanvasElement {
 }
 
 function clearCanvasImage(imageData: ImageData): void {
-  for (let i = 0, n = imageData.width * imageData.height * 4; i < n; ++i) {
+  for (let i = 0, n = imageData.width * imageData.height; i < n; ++i) {
     imageData.data[i * 4 + 0] = 0
     imageData.data[i * 4 + 1] = 0
     imageData.data[i * 4 + 2] = 0
