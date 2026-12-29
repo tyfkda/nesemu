@@ -247,8 +247,8 @@ importers:
         specifier: ^17.15.1
         version: 17.15.1
       html-minifier-next:
-        specifier: ^7.6.0
-        version: 7.6.0
+        specifier: ^9.1.4
+        version: 9.1.4
       node-wav:
         specifier: ^0.0.2
         version: 0.0.2
@@ -1058,8 +1058,8 @@ packages:
     resolution: {integrity: sha512-V0hjH4dGPh9Ao5p0MoRY6BVqtwCjhz6vI5LT8AJ55H+4g9/4vbHx1I54fS0XuclLhDHArPQCiMjDxjaL8fPxhw==}
     engines: {node: '>=0.12'}
 
-  entities@8.1.0:
-    resolution: {integrity: sha512-kxL7msIffSuh9aaFAMD7rxAIuTRMAHMeBtgHW2yUdWw732ZNh4MehkF2gdjvtdmikkaIP9bFDDJOPlsvm7avrA==}
+  entities@9.0.0:
+    resolution: {integrity: sha512-oJFNDJg3kTPwAD1cNn2+WmUq4wFoo09npc3Ydf1D7ED4smRiWrsKnaLxykrTWgyGEcusc87P5dxlAleol9kpkg==}
     engines: {node: '>=20.19.0'}
 
   escalade@3.2.0:
@@ -1210,8 +1210,8 @@ packages:
     resolution: {integrity: sha512-ORUEDMQ9CkwDKKg4hAwMiCQ4famgD9kSsVzpfsDlyviBRWJ1As3M9yaJvpIH702Ru7MJGFnOLeabeHKxwqE/5A==}
     engines: {node: '>=22.18.0'}
 
-  html-minifier-next@7.6.0:
-    resolution: {integrity: sha512-QDcgsNEfysRFyhKBjqmdPbgQ6/ECCvtBJKgLCtZZeIepyyRb/RhoMALpWbpiIEetF0tPJfjp7pMsDabNUowOOA==}
+  html-minifier-next@9.1.4:
+    resolution: {integrity: sha512-otyPIfx6BtQ+PmPxX0qDYomi1GMeoIWbioi8ErcVHdMpv/NxNS32VV2XJFjxr7Gd7xDFZJKDA7pQZua4M4bHPw==}
     engines: {node: '>=22.13'}
     deprecated: Continued as html-minifier; see https://meiert.com/blog/html-minifier-next-to-html-minifier/
     hasBin: true
@@ -2593,7 +2593,7 @@ snapshots:
 
   entities@4.5.0: {}
 
-  entities@8.1.0: {}
+  entities@9.0.0: {}
 
   escalade@3.2.0: {}
 
@@ -2740,10 +2740,10 @@ snapshots:
 
   hookified@3.3.1: {}
 
-  html-minifier-next@7.6.0:
+  html-minifier-next@9.1.4:
     dependencies:
       commander: 15.1.0
-      entities: 8.1.0
+      entities: 9.0.0
       lightningcss: 1.33.0
       svgo: 4.1.0
       terser: 5.51.4
