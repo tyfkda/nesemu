@@ -13,13 +13,14 @@ const kMirrorTable = [MirrorMode.VERT, MirrorMode.HORZ, MirrorMode.SINGLE0, Mirr
 
 class Mapper023Base extends Mapper {
   private prgBankMode = 0
-  private prgBank = new Array<number>(4)
-  private chrBank = new Array<number>(8)
+  private prgReg0 = 0
+  private prgBank = new Array<number>(4).fill(0)
+  private chrBank = new Array<number>(8).fill(0)
   private irqControl = 0
   private irqLatch = 0
   private irqCounter = 0
 
-  constructor(options: MapperOptions, mapping: Record<number, number>) {
+  constructor(options: MapperOptions, decodeReg: (adr: number) => number) {
     super(options, 0x2000)
 
     const BANK_BIT = 13
@@ -32,38 +33,34 @@ class Mapper023Base extends Mapper {
 
     // PRG ROM bank
     this.options.setWriteMemory(0x8000, 0x9fff, (adr, value) => {
-      if (0x8000 <= adr && adr <= 0x8006) {
-        switch (this.prgBankMode) {
-        case 0:
-          this.setPrgBank(0, value)
-          break
-        case 1:
-          this.setPrgBank(2, value)
-          break
-        }
-      } else if ((adr & 0xff00) === 0x9000) {
-        const reg = mapping[adr & 0xff]
+      if (adr < 0x9000) {
+        this.prgReg0 = value & 0x1f
+        if (this.prgBankMode === 0)
+          this.setPrgBank(0, this.prgReg0)
+        else
+          this.setPrgBank(2, this.prgReg0)
+      } else {
+        const reg = decodeReg(adr)
         if (reg === 0 || reg === 2) {  // Mirroring Control.
           const mirrorMode = value & 3
           this.options.setMirrorMode(kMirrorTable[mirrorMode])
         } else if (reg === 4 || reg === 6) {  // PRG Swap Mode control.
           this.prgBankMode = (value >> 1) & 1
-          switch (this.prgBankMode) {
-          case 0:
+          if (this.prgBankMode === 0) {
+            this.setPrgBank(0, this.prgReg0)
             this.setPrgBank(2, prgCount - 2)
-            break
-          case 1:
+          } else {
             this.setPrgBank(0, prgCount - 2)
-            break
+            this.setPrgBank(2, this.prgReg0)
           }
         }
       }
     })
     this.options.setWriteMemory(0xa000, 0xbfff, (adr, value) => {
-      if (0xa000 <= adr && adr <= 0xa006) {
+      if (adr < 0xb000) {
         this.setPrgBank(1, value & (prgCount - 1))
-      } else if ((adr & 0xff00) === 0xb000) {
-        const reg = mapping[adr & 0xff]
+      } else {
+        const reg = decodeReg(adr)
         if (reg === 0) {  // CHR Select 0
           this.setChrBankOffset(0, (this.chrBank[0] & ~0x0f) | (value & 0x0f))
         } else if (reg === 2) {
@@ -76,8 +73,8 @@ class Mapper023Base extends Mapper {
       }
     })
     this.options.setWriteMemory(0xc000, 0xffff, (adr, value) => {
-      if (0xc000 <= adr && adr <= 0xefff) {  // CHR Select 2...7
-        const reg = mapping[adr & 0xff]
+      if (adr < 0xf000) {  // CHR Select 2...7
+        const reg = decodeReg(adr)
         let ofs: number, hi = false
         switch (reg) {
         case 0:
@@ -105,7 +102,7 @@ class Mapper023Base extends Mapper {
           newValue = (this.chrBank[bank] & ~0x0f) | (value & 0x0f)
         this.setChrBankOffset(bank, newValue)
       } else {  // IRQ
-        const reg = mapping[adr & 0xff]
+        const reg = decodeReg(adr)
         switch (reg) {
         case 0:  // IRQ Latch: low 4 bits
           this.irqLatch = (this.irqLatch & ~0x0f) | (value & 0x0f)
@@ -141,6 +138,7 @@ class Mapper023Base extends Mapper {
   public save(): object {
     return super.save({
       prgBankMode: this.prgBankMode,
+      prgReg0: this.prgReg0,
       prgBank: this.prgBank,
       chrBank: this.chrBank,
       irqControl: this.irqControl,
@@ -152,8 +150,7 @@ class Mapper023Base extends Mapper {
   public load(saveData: any): void {
     super.load(saveData)
     this.prgBankMode = saveData.prgBankMode
-    // this.prgBank = saveData.prgBank
-    // this.chrBank = saveData.chrBank
+    this.prgReg0 = saveData.prgReg0 ?? saveData.prgBank[this.prgBankMode === 0 ? 0 : 2]
     this.irqControl = saveData.irqControl
     this.irqLatch = saveData.irqLatch
     this.irqCounter = saveData.irqCounter
@@ -167,14 +164,18 @@ class Mapper023Base extends Mapper {
   public onHblank(_hcount: number): void {
     if ((this.irqControl & IRQ_ENABLE) !== 0) {
       let c = this.irqCounter
-      if (c >= 255) {
-        c += this.irqLatch - 255
-        this.options.requestIrq(IrqType.EXTERNAL)
-      } else {
-        if ((this.irqControl & IRQ_MODE) === 0)  // scanline mode
-          c += 1
-        else  // cycle mode
-          c += 114  // 341 / 3
+      if ((this.irqControl & IRQ_MODE) === 0) {  // scanline mode
+        c += 1
+        if (c >= 256) {
+          c = this.irqLatch
+          this.options.requestIrq(IrqType.EXTERNAL)
+        }
+      } else {  // cycle mode
+        c += 341 / 3
+        while (c >= 256) {
+          c = c - 256 + this.irqLatch
+          this.options.requestIrq(IrqType.EXTERNAL)
+        }
       }
       this.irqCounter = c
     }
@@ -197,15 +198,11 @@ export class Mapper023 extends Mapper023Base {
   }
 
   constructor(options: MapperOptions) {
-    super(options, {
-      0: 0,
-      4: 2,
-      8: 4,
-      0x0c: 6,
-
-      1: 2,
-      2: 4,
-      3: 6,
+    // VRC2b/VRC4f (A1, A0) and VRC4e (A3, A2)
+    super(options, adr => {
+      const a0 = (adr & 1) | ((adr >> 2) & 1)
+      const a1 = ((adr >> 1) & 1) | ((adr >> 3) & 1)
+      return (a1 << 2) | (a0 << 1)
     })
   }
 }
@@ -216,11 +213,11 @@ export class Mapper025 extends Mapper023Base {
   }
 
   constructor(options: MapperOptions) {
-    super(options, {
-      0: 0,
-      1: 4,
-      2: 2,
-      3: 6,
+    // VRC2c/VRC4b (A0, A1) and VRC4d (A2, A3)
+    super(options, adr => {
+      const a0 = ((adr >> 1) & 1) | ((adr >> 3) & 1)
+      const a1 = (adr & 1) | ((adr >> 2) & 1)
+      return (a1 << 2) | (a0 << 1)
     })
   }
 }
