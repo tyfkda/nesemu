@@ -6,7 +6,7 @@ const enum Type {
   BUTTON,
 }
 
-const kKeyTable: string[] = ['A', 'B', 'SELECT', 'START', 'U', 'D', 'L', 'R']
+const kKeyTable: string[] = ['A', 'B', 'SELECT', 'START', 'U', 'D', 'L', 'R', 'X', 'Y']
 
 // ================================================
 // Manager.
@@ -113,6 +113,14 @@ export class GamepadManager {
   private static loadSetting(): void {
     const data = StorageUtil.getObject('pad0', {})
     if (typeof data === 'object') {
+      // Older layouts wrote X and then Y to 'undefined', so only Y survived.
+      const oldKeys = kKeyTable.slice(0, -2)
+      const oldY = data.REPEAT_B ?? (oldKeys.every(key => key in data) ? data.undefined : null)
+      if (data.X == null && data.x == null && data.REPEAT_A instanceof Object)
+        data.X = data.REPEAT_A
+      if (data.Y == null && data.y == null && oldY instanceof Object)
+        data.Y = oldY
+
       Object.keys(data).forEach(key => {
         const index = kKeyTable.indexOf(key.toUpperCase())
         if (index < 0)
