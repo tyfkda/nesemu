@@ -81,7 +81,7 @@ function getPpuAddr(adr: Address, mirrorModeBit: Byte): Address {
 
 function incPpuAddr(ppuAddr: Address, ppuCtrl: Byte): Address {
   const add = (ppuCtrl & PpuCtrlBit.INCREMENT_MODE) !== 0 ? 32 : 1
-  return (ppuAddr + add) & (VRAM_SIZE - 1)
+  return (ppuAddr + add) & 0x7fff
 }
 
 function incScroll(t: number, dy: number): number {
@@ -166,7 +166,13 @@ export class Ppu {
   }
 
   public reset(): void {
+    this.regs.fill(0)
+    this.hcount = 0
+    this.ppuAddr = 0
+    this.latch = 0
+    this.bufferedValue = 0
     this.hevents.clear()
+    this.hevents.add(0, HEventType.DUMMY, 0)
     this.hstatusMgr.reset()
     this.offscreen.fill(0)
   }
@@ -269,7 +275,12 @@ export class Ppu {
       this.latch = 0
       break
     case PpuReg.OAMDATA:
-      result = this.oam[this.regs[PpuReg.OAMADDR]]
+      {
+        const oamAddr = this.regs[PpuReg.OAMADDR]
+        result = this.oam[oamAddr]
+        if ((oamAddr & 3) === 2)
+          result &= 0xe3  // Bits 2-4 of sprite attributes are unimplemented
+      }
       break
     case PpuReg.DATA:
       {
@@ -661,7 +672,8 @@ export class Ppu {
 
   private checkSprite0Hit(hcount: number): void {
     const mask = PpuMaskBit.SHOW_BG | PpuMaskBit.SHOW_SPRITE
-    if ((this.regs[PpuReg.STATUS] & PpuStatusBit.SPRITE0HIT) !== 0 ||
+    if (hcount < 0 || hcount >= Const.HEIGHT ||
+        (this.regs[PpuReg.STATUS] & PpuStatusBit.SPRITE0HIT) !== 0 ||
         (this.regs[PpuReg.MASK] & mask) !== mask)
       return
 
