@@ -117,7 +117,7 @@ export class GamePad {
 
   public shift(): number {
     const value = this.tmp
-    this.tmp = value >> 1
+    this.tmp = (value >> 1) | 0x80
     return value & 1
   }
 }
@@ -485,16 +485,30 @@ class NoiseChannel extends ChannelBase implements INoiseChannel {
   }
 }
 
+// NTSC DMC rate table (CPU cycles per bit)
+const kDmcRates = [
+  428, 380, 340, 320, 286, 254, 226, 214,
+  190, 160, 142, 128, 106, 84, 72, 54,
+]
+
 // DMC
 class DeltaModulationChannel extends ChannelBase implements IDeltaModulationChannel {
-  private regsLengthCounter = 1
+  private regsLengthCounter = 8
   private dmaLengthCounter = 0
+  private cycleCounter = 0
 
   private currWriteBuf: number[] = []
   private prevWriteBuf: number[] = []
 
-  public constructor(private triggerIrq: () => void) {
+  public constructor(private onIrq: () => void, private onClearIrq: () => void) {
     super()
+  }
+
+  public reset(): void {
+    super.reset()
+    this.regsLengthCounter = 8
+    this.dmaLengthCounter = 0
+    this.cycleCounter = 0
   }
 
   public setEnable(value: boolean): void {
@@ -517,6 +531,10 @@ class DeltaModulationChannel extends ChannelBase implements IDeltaModulationChan
     this.currWriteBuf.push((reg << 8) | value)
 
     switch (reg) {
+    case Reg.STATUS:
+      if ((value & DMC_IRQ_ENABLE) === 0)
+        this.onClearIrq()
+      break
     case Reg.TIMER_H:  // Set length.
       this.regsLengthCounter = ((value << 4) + 1) * 8
       break
@@ -553,22 +571,25 @@ class DeltaModulationChannel extends ChannelBase implements IDeltaModulationChan
     if (this.stopped)
       return
 
-    let l = this.dmaLengthCounter
-    if (l <= 0) {
-      l = 0
-      if ((this.regs[0] & DMC_LOOP_ENABLE) === 0) {
-        this.stopped = true
-        if ((this.regs[0] & DMC_IRQ_ENABLE) !== 0)
-          this.triggerIrq()
-      } else {
-        l = this.regsLengthCounter
+    const rate = kDmcRates[this.regs[0] & 0x0f]
+    this.cycleCounter += 341 / 3
+    while (this.cycleCounter >= rate) {
+      this.cycleCounter -= rate
+      if (this.dmaLengthCounter > 0) {
+        --this.dmaLengthCounter
       }
-    } else {
-      l -= 1
-      if (l < 0)
-        l = 0
+      if (this.dmaLengthCounter <= 0) {
+        this.dmaLengthCounter = 0
+        if ((this.regs[0] & DMC_LOOP_ENABLE) === 0) {
+          this.stopped = true
+          if ((this.regs[0] & DMC_IRQ_ENABLE) !== 0)
+            this.onIrq()
+          break
+        } else {
+          this.dmaLengthCounter = this.regsLengthCounter
+        }
+      }
     }
-    this.dmaLengthCounter = l
   }
 }
 
@@ -578,7 +599,7 @@ export class Apu {
   private regs = new Uint8Array(0x20)
   private channels: Array<ChannelBase>
   private frameInterrupt = 0  // 0=not occurred, 0x40=occurred
-  private dmcInterrupt = 0x80  // 0=not occurred, 0x80=occurred
+  private dmcInterrupt = 0  // 0=not occurred, 0x80=occurred
 
   constructor(private gamePads: GamePad[], private triggerIrq: () => void) {
     this.regs.fill(0)
@@ -593,7 +614,15 @@ export class Apu {
       case WaveType.NOISE:
         return new NoiseChannel()
       case WaveType.DMC:
-        return new DeltaModulationChannel(triggerIrq)
+        return new DeltaModulationChannel(
+          () => {
+            this.dmcInterrupt = 0x80
+            this.triggerIrq()
+          },
+          () => {
+            this.dmcInterrupt = 0
+          },
+        )
       default:
         throw new Error('Illegal wave type')
       }
@@ -610,7 +639,7 @@ export class Apu {
 
   public reset(): void {
     this.frameInterrupt = 0
-    this.dmcInterrupt = 0x80  // TODO: Implement
+    this.dmcInterrupt = 0
     this.channels.forEach(channel => { channel.reset() })
   }
 
@@ -673,6 +702,10 @@ export class Apu {
         for (const pad of this.gamePads)
           pad.latch()
       }
+      break
+    case FRAME_COUNTER:
+      if ((value & IRQ_INHIBIT) !== 0)
+        this.frameInterrupt = 0
       break
     default:
       break
