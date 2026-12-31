@@ -295,7 +295,10 @@ export class Ppu {
 
   public write(reg: number, value: Byte): void {
     if (reg === PpuReg.STATUS) {
-      value &= ~(PpuStatusBit.VBLANK | PpuStatusBit.SPRITE0HIT | PpuStatusBit.SPRITE_OVERFLOW)
+      // $2002 is read-only; preserve the upper 3 status flag bits.
+      const statusMask = PpuStatusBit.VBLANK | PpuStatusBit.SPRITE0HIT | PpuStatusBit.SPRITE_OVERFLOW
+      this.regs[PpuReg.STATUS] = (this.regs[PpuReg.STATUS] & statusMask) | (value & ~statusMask)
+      return
     }
 
     const before = this.regs[reg]
