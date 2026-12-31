@@ -35,7 +35,7 @@ const kWaveTypes: WaveType[] = [
 
 abstract class VrcChannel extends ChannelBase {
   halt = false
-  frequencyScaling = 0
+  frequencyScaling = 1
 }
 
 class VrcPulseChannel extends VrcChannel implements IPulseChannel {
@@ -54,7 +54,7 @@ class VrcPulseChannel extends VrcChannel implements IPulseChannel {
     if (this.regs[0] & 0x80)
       return 1
     else
-      return (((this.regs[0] >> 4) & 7) + 1) / 8
+      return (((this.regs[0] >> 4) & 7) + 1) / 16
   }
 }
 
@@ -109,7 +109,9 @@ class Mapper024Base extends Mapper {
   private chrRegs = new Uint8Array(8)
   private prgCount = 0
   private prgBank = 0
+  private prgBank2 = 0
   private ppuBankMode = 0
+  private chrBankA10Mask = false
   private mirrorMode = 0
   private irqControl = 0
   private irqLatch = 0
@@ -122,17 +124,19 @@ class Mapper024Base extends Mapper {
 
     const BANK_BIT = 13
     this.prgCount = options.cartridge!.prgRom.byteLength >> BANK_BIT
-    this.options.setPrgBank(0, 0)
-    this.options.setPrgBank(1, 1)
-    this.setPrgBank(this.prgCount - 2)
+    this.setPrgBank(0)
+    this.prgBank2 = this.prgCount - 2
+    this.options.setPrgBank(2, this.prgBank2)
+    this.options.setPrgBank(3, this.prgCount - 1)
 
-    // PRG ROM bank
+    // $8000-$9FFF: PRG 16KB bank & Pulse 1 / Freq Control
     this.options.setWriteMemory(0x8000, 0x9fff, (adr, value) => {
-      if (0x8000 <= adr && adr <= 0x8003) {
+      const reg = mapping[adr & 3]
+      if (adr < 0x9000) {
         this.setPrgBank((value & (this.prgCount / 2 - 1)) << 1)
-      } else if (0x9000 <= adr && adr <= 0x9002) {
-        this.writeSound(0, adr & 3, value)
-      } else if (adr === 0x9003) {
+      } else if (reg < 3) {
+        this.writeSound(0, reg, value)
+      } else {
         const halt = (value & FREQCTL_HALT) !== 0
         const scale: number =
             ((value & FREQCTL_256X) !== 0) ? 256 :
@@ -143,40 +147,46 @@ class Mapper024Base extends Mapper {
         }
       }
     })
-    this.options.setWriteMemory(0xc000, 0xdfff, (adr, value) => {
-      if (0xc000 <= adr && adr <= 0xc003) {
-        this.options.setPrgBank(2, value)
-      }
-    })
 
-    // CHR ROM bank
-    const b003 = 0xb000 | mapping[3]
+    // $A000-$BFFF: Pulse 2, Sawtooth, PPU Banking Style ($B003)
     this.options.setWriteMemory(0xa000, 0xbfff, (adr, value) => {
-      if ((adr & 0xf0ff) === b003) {
+      const reg = mapping[adr & 3]
+      if (adr < 0xb000) {
+        if (reg < 3)
+          this.writeSound(1, reg, value)
+      } else if (reg === 3) {
         this.ppuBankMode = value & 3
+        this.chrBankA10Mask = (value & 0x20) !== 0
         this.setChrBank()
 
         this.mirrorMode = (value >> 2) & 3
         this.options.setMirrorMode(kMirrorTable[this.mirrorMode])
-      } else if (0xa000 <= adr && adr <= 0xa002) {
-        this.writeSound(1, adr & 3, value)
-      } else if (0xb000 <= adr && adr <= 0xb002) {
-        this.writeSound(2, adr & 3, value)
+      } else {
+        this.writeSound(2, reg, value)
       }
     })
-    this.options.setWriteMemory(0xd000, 0xffff, (adr, value) => {
-      if (0xd000 <= adr && adr <= 0xefff) {
-        const high = ((adr - 0xd000) >> 10) & 4
-        const low = adr & 0x0f
-        if (low < 4) {
-          const reg = mapping[low] + high
-          this.chrRegs[reg] = value
-          this.setChrBank()
-        }
+
+    // $C000-$DFFF: PRG 8KB bank 2 ($C000-$CFFF) & CHR R0..R3 ($D000-$DFFF)
+    this.options.setWriteMemory(0xc000, 0xdfff, (adr, value) => {
+      if (adr < 0xd000) {
+        this.prgBank2 = value & (this.prgCount - 1)
+        this.options.setPrgBank(2, this.prgBank2)
       } else {
-        const low = adr & 0xff
-        switch (low) {
-        case 0:  // IRQ Latch: low 4 bits
+        const reg = mapping[adr & 3]
+        this.chrRegs[reg] = value
+        this.setChrBank()
+      }
+    })
+
+    // $E000-$FFFF: CHR R4..R7 ($E000-$EFFF) & IRQ ($F000-$FFFF)
+    this.options.setWriteMemory(0xe000, 0xffff, (adr, value) => {
+      const reg = mapping[adr & 3]
+      if (adr < 0xf000) {
+        this.chrRegs[reg + 4] = value
+        this.setChrBank()
+      } else {
+        switch (reg) {
+        case 0:  // IRQ Latch
           this.irqLatch = value
           break
         case 1:  // IRQ Control
@@ -191,6 +201,7 @@ class Mapper024Base extends Mapper {
             // Copy to enable
             const ea = this.irqControl & IRQ_ENABLE_AFTER
             this.irqControl = (this.irqControl & ~IRQ_ENABLE) | (ea << 1)
+            this.options.clearIrqRequest(IrqType.EXTERNAL)
           }
           break
         default:
@@ -212,7 +223,9 @@ class Mapper024Base extends Mapper {
       chrRegs: Util.convertUint8ArrayToBase64String(this.chrRegs),
       prgCount: this.prgCount,
       prgBank: this.prgBank,
+      prgBank2: this.prgBank2,
       ppuBankMode: this.ppuBankMode,
+      chrBankA10Mask: this.chrBankA10Mask,
       mirrorMode: this.mirrorMode,
       irqControl: this.irqControl,
       irqLatch: this.irqLatch,
@@ -224,14 +237,16 @@ class Mapper024Base extends Mapper {
     super.load(saveData)
     this.chrRegs = Util.convertBase64StringToUint8Array(saveData.chrRegs)
     this.prgCount = saveData.prgCount
-    // this.prgBank = saveData.prgBank
+    this.prgBank2 = saveData.prgBank2 ?? (this.prgCount - 2)
     this.ppuBankMode = saveData.ppuBankMode
+    this.chrBankA10Mask = saveData.chrBankA10Mask ?? false
     this.mirrorMode = saveData.mirrorMode
     this.irqControl = saveData.irqControl
     this.irqLatch = saveData.irqLatch
     this.irqCounter = saveData.irqCounter
 
     this.setPrgBank(saveData.prgBank)
+    this.options.setPrgBank(2, this.prgBank2)
     this.setChrBank()
   }
 
@@ -240,12 +255,16 @@ class Mapper024Base extends Mapper {
       let c = this.irqCounter
       if ((this.irqControl & IRQ_MODE) === 0) {  // scanline mode
         c += 1
+        if (c >= 256) {
+          c = this.irqLatch
+          this.options.requestIrq(IrqType.EXTERNAL)
+        }
       } else {  // cycle mode
-        c += 185  // TODO: Calculate.
-      }
-      if (c >= 255) {
-        c = this.irqLatch
-        this.options.requestIrq(IrqType.EXTERNAL)
+        c += 341 / 3
+        while (c >= 256) {
+          c = c - 256 + this.irqLatch
+          this.options.requestIrq(IrqType.EXTERNAL)
+        }
       }
       this.irqCounter = c
     }
@@ -270,8 +289,18 @@ class Mapper024Base extends Mapper {
 
   private setChrBank(): void {
     const table = kChrBankTable[this.ppuBankMode]
-    for (let i = 0; i < 8; ++i)
-      this.options.setChrBankOffset(i, this.chrRegs[table[i]])
+    for (let i = 0; i < 8; ++i) {
+      const regIdx = table[i]
+      const is2k = (this.ppuBankMode === 1) || (this.ppuBankMode >= 2 && i >= 4)
+      let bank = this.chrRegs[regIdx]
+      if (is2k) {
+        if (this.chrBankA10Mask)
+          bank = (bank & ~1) | (i & 1)
+        else
+          bank = (bank << 1) | (i & 1)
+      }
+      this.options.setChrBankOffset(i, bank)
+    }
   }
 
   private writeSound(ch: number, reg: number, value: number) {
