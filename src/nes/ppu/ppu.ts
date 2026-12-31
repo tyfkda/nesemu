@@ -721,6 +721,12 @@ export class Ppu {
     if (!this.hstatusMgr.current.set(type, value, index))
       return
 
+    // During post-render scanline (240), hevents has not been swapped yet,
+    // so do not record into the current frame's buffer; hstatusMgr.swap()
+    // at scanline 241 will carry over the updated current state to the next frame.
+    if (this.hcount === VBlank.START)
+      return
+
     let hcount = this.hcount + 1
     if (hcount > Const.HEIGHT) {
       hcount = 0
