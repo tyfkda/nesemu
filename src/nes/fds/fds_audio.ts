@@ -24,8 +24,8 @@ export class FdsChannel implements IChannel, IPulseChannel {
 
   public reset(): void {
     this.regs.fill(0)
-    this.enabled = false
-    this.stopped = true
+    this.enabled = true
+    this.stopped = false
   }
 
   public write(reg: Reg, value: Byte): void {
@@ -33,12 +33,17 @@ export class FdsChannel implements IChannel, IPulseChannel {
   }
 
   public getVolume(): number {
+    if ((this.regs[Reg.FREQUENCY_HIGH] & 0x80) !== 0)
+      return 0
+    const p = this.regs[Reg.FREQUENCY_LOW] | ((this.regs[Reg.FREQUENCY_HIGH] & 0x0f) << 8)
+    if (p === 0)
+      return 0
     const volenv = this.regs[Reg.VOLUME_ENVELOPE]
     if ((volenv & 0x80) === 0) {
       return 1.0
     } else {
-      const volume = this.regs[Reg.VOLUME_ENVELOPE] & 0x3f
-      return volume * (1.0 / 0x3f)
+      const volume = Math.min(volenv & 0x3f, 32)
+      return volume * (1.0 / 32)
     }
   }
 
@@ -84,8 +89,7 @@ export class FdsChannel implements IChannel, IPulseChannel {
     // n = CPU clock rate (≈1789773 Hz)
     // p = current pitch value ($4082/$4083 or $4086/$4087) plus modulation if wave output
     const p = this.regs[Reg.FREQUENCY_LOW] | ((this.regs[Reg.FREQUENCY_HIGH] & 0x0f) << 8)
-    // const f = (1789773 * p) >> 16
-    const f = (1789773 * p) >> 21
+    const f = (1789773 * p) >> 22
     return Math.max(f, 1)
   }
 
