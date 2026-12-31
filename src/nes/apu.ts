@@ -228,6 +228,10 @@ export class PulseChannel extends ChannelBase implements IPulseChannel {
   private sweepCounter = 0
   private envelope = new Envelope()
 
+  constructor(private sweepNegateOffset = 0) {
+    super()
+  }
+
   public reset(): void {
     super.reset()
     this.sweepCounter = 0
@@ -315,7 +319,7 @@ export class PulseChannel extends ChannelBase implements IPulseChannel {
           if (freq > 0x07ff)
             this.stopped = true
         } else {
-          freq -= add
+          freq -= add + this.sweepNegateOffset
           if (freq < 8)
             this.stopped = true
         }
@@ -571,10 +575,10 @@ export class Apu {
     this.regs.fill(0)
     this.regs[FRAME_COUNTER] = IRQ_INHIBIT
 
-    this.channels = kWaveTypes.map((t: WaveType): ChannelBase => {
+    this.channels = kWaveTypes.map((t: WaveType, ch: number): ChannelBase => {
       switch (t) {
       case WaveType.PULSE:
-        return new PulseChannel()
+        return new PulseChannel(ch === ApuChannel.PULSE1 ? 1 : 0)
       case WaveType.TRIANGLE:
         return new TriangleChannel()
       case WaveType.NOISE:
