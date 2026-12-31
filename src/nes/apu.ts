@@ -235,9 +235,16 @@ export class PulseChannel extends ChannelBase implements IPulseChannel {
 
   public reset(): void {
     super.reset()
+    this.lengthCounter = 0
     this.sweepCounter = 0
     this.sweepReload = false
     this.envelope.clear()
+  }
+
+  public setEnable(value: boolean): void {
+    super.setEnable(value)
+    if (!value)
+      this.lengthCounter = 0
   }
 
   public write(reg: Reg, value: Byte): void {
@@ -251,8 +258,10 @@ export class PulseChannel extends ChannelBase implements IPulseChannel {
       this.sweepReload = true
       break
     case Reg.TIMER_H:
-      this.lengthCounter = kLengthTable[value >> 3]
-      this.stopped = false
+      if (this.enabled) {
+        this.lengthCounter = kLengthTable[value >> 3]
+        this.stopped = false
+      }
       this.envelope.resetClock()
       break
     default:
@@ -354,13 +363,28 @@ class TriangleChannel extends ChannelBase {
   private linearCounter = 0
   private linearReload = false
 
+  public reset(): void {
+    super.reset()
+    this.lengthCounter = 0
+    this.linearCounter = 0
+    this.linearReload = false
+  }
+
+  public setEnable(value: boolean): void {
+    super.setEnable(value)
+    if (!value)
+      this.lengthCounter = 0
+  }
+
   public write(reg: Reg, value: Byte): void {
     super.write(reg, value)
 
     switch (reg) {
     case Reg.TIMER_H:
-      this.lengthCounter = kLengthTable[value >> 3]
-      this.stopped = false
+      if (this.enabled) {
+        this.lengthCounter = kLengthTable[value >> 3]
+        this.stopped = false
+      }
       this.linearReload = true
       break
     default:
@@ -419,7 +443,14 @@ class NoiseChannel extends ChannelBase implements INoiseChannel {
 
   public reset(): void {
     super.reset()
+    this.lengthCounter = 0
     this.envelope.clear()
+  }
+
+  public setEnable(value: boolean): void {
+    super.setEnable(value)
+    if (!value)
+      this.lengthCounter = 0
   }
 
   public write(reg: Reg, value: Byte): void {
@@ -437,8 +468,10 @@ class NoiseChannel extends ChannelBase implements INoiseChannel {
       }
       break
     case Reg.TIMER_H:  // Set length.
-      this.lengthCounter = kLengthTable[value >> 3]
-      this.stopped = false
+      if (this.enabled) {
+        this.lengthCounter = kLengthTable[value >> 3]
+        this.stopped = false
+      }
       this.envelope.resetClock()
       break
     default:
