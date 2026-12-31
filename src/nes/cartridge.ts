@@ -10,20 +10,25 @@ function getMapperNo(romData: Uint8Array): number {
   return ((romData[6] >> 4) & 0x0f) | (romData[7] & 0xf0)
 }
 
+function getHeaderSize(romData: Uint8Array): number {
+  const hasTrainer = (romData[6] & 0x04) !== 0
+  return 16 + (hasTrainer ? 512 : 0)
+}
+
 function loadPrgRom(romData: Uint8Array): Uint8Array {
-  const start = 16, size = romData[4] * (16 * 1024)
-  return new Uint8Array(romData.buffer, start, size)
+  const start = getHeaderSize(romData), size = romData[4] * (16 * 1024)
+  return romData.subarray(start, start + size)
 }
 
 function loadChrRom(romData: Uint8Array): Uint8Array {
-  const start = 16 + romData[4] * (16 * 1024), size = romData[5] * (8 * 1024)
+  const start = getHeaderSize(romData) + romData[4] * (16 * 1024), size = romData[5] * (8 * 1024)
   if (romData.byteLength < start + size) {
     console.error(`Illegal romData length, byteLength=${romData.byteLength}, chrRomEnd=${start + size}, size=${size}`)
-    const chrRom = new Uint8Array(romData.buffer, start, romData.byteLength - start)
+    const chrRom = romData.subarray(start)
     // TODO: Need resize?
     return chrRom
   }
-  return new Uint8Array(romData.buffer, start, size)
+  return romData.subarray(start, start + size)
 }
 
 export interface ICartridge {
@@ -68,7 +73,10 @@ export class Cartridge implements ICartridge {
   public ramSize(): number {
     if (isFormatNes20(this.romData)) {
       const pp = this.romData[10]
-      return 64 << ((pp & 0x0f) + ((pp >> 4) & 0x0f))
+      const volatileShift = pp & 0x0f
+      const nvramShift = (pp >> 4) & 0x0f
+      return (volatileShift > 0 ? 64 << volatileShift : 0) +
+        (nvramShift > 0 ? 64 << nvramShift : 0)
     }
     return this.isBatteryOn ? 0x2000 : 0
   }

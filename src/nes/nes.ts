@@ -61,7 +61,11 @@ export class Nes {
     this.bus = new Bus()
     this.cpu = new Cpu(this.bus)
     this.ppu = new Ppu(opt?.nmiFn || this.cpu.requestNmi.bind(this.cpu))
-    this.apu = new Apu(this.gamePads, opt?.apuIrqFn || (() => this.cpu.requestIrq(IrqType.APU)))
+    this.apu = new Apu(
+      this.gamePads,
+      opt?.apuIrqFn || (() => this.cpu.requestIrq(IrqType.APU)),
+      () => this.cpu.clearIrqRequest(IrqType.APU),
+    )
     this.eventCallback = (_e, _p) => {}
     this.breakPointCallback = () => {}
     this.prgRom = new Uint8Array(0)
@@ -226,12 +230,12 @@ export class Nes {
     switch (adr) {
     case OAMDMA:
       if (0 <= value && value <= 0x1f) {  // RAM
-        this.ppu.copyWithDma(this.ram, value << 8)
+        this.ppu.copyWithDma(this.ram, (value & 7) << 8)
         this.cpu.stall(513)
       } else if (0x60 <= value && value <= 0x7f) {
         const sram = this.mapper.getSram()
-        if (sram != null) {
-          this.ppu.copyWithDma(sram, (value - 0x60) << 8)
+        if (sram != null && sram.length > 0) {
+          this.ppu.copyWithDma(sram, ((value - 0x60) << 8) % sram.length)
           this.cpu.stall(513)
         }
       } else {
@@ -294,19 +298,20 @@ export class Nes {
   private tryHblankEvent(cycle: number, leftCycles: number): void {
     let nextCycleCount = this.cycleCount + cycle
     const prevHcount = getHblankCount(this.cycleCount)
-    let hcount = getHblankCount(nextCycleCount)
-    if (hcount > prevHcount) {
-      if (hcount >= VBlank.VRETURN) {
-        nextCycleCount -= VCYCLE
-        hcount = 0
+    const nextHcount = getHblankCount(nextCycleCount)
+    if (nextHcount > prevHcount) {
+      for (let h = prevHcount + 1; h <= nextHcount; ++h) {
+        const hcount = h % VBlank.VRETURN
+        if (hcount === 0)
+          nextCycleCount -= VCYCLE
+
+        this.ppu.setHcount(hcount)
+        this.apu.onHblank(hcount)
+        this.mapper.onHblank(hcount)
+
+        if (hcount === VBlank.NMI)
+          this.eventCallback(NesEvent.VBlank, (leftCycles / VCYCLE) | 0)
       }
-
-      this.ppu.setHcount(hcount)
-      this.apu.onHblank(hcount)
-      this.mapper.onHblank(hcount)
-
-      if (hcount === VBlank.NMI)
-        this.eventCallback(NesEvent.VBlank, (leftCycles / VCYCLE) | 0)
     }
     this.cycleCount = nextCycleCount
   }

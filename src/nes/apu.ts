@@ -117,7 +117,7 @@ export class GamePad {
 
   public shift(): number {
     const value = this.tmp
-    this.tmp = value >> 1
+    this.tmp = (value >> 1) | 0x80
     return value & 1
   }
 }
@@ -226,12 +226,25 @@ export interface IDeltaModulationChannel {
 export class PulseChannel extends ChannelBase implements IPulseChannel {
   private lengthCounter = 0
   private sweepCounter = 0
+  private sweepReload = false
   private envelope = new Envelope()
+
+  constructor(private sweepNegateOffset = 0) {
+    super()
+  }
 
   public reset(): void {
     super.reset()
+    this.lengthCounter = 0
     this.sweepCounter = 0
+    this.sweepReload = false
     this.envelope.clear()
+  }
+
+  public setEnable(value: boolean): void {
+    super.setEnable(value)
+    if (!value)
+      this.lengthCounter = 0
   }
 
   public write(reg: Reg, value: Byte): void {
@@ -242,11 +255,13 @@ export class PulseChannel extends ChannelBase implements IPulseChannel {
       this.envelope.write(value)
       break
     case Reg.SWEEP:
-      this.sweepCounter = (value >> 4) & 7
+      this.sweepReload = true
       break
     case Reg.TIMER_H:
-      this.lengthCounter = kLengthTable[value >> 3]
-      this.stopped = false
+      if (this.enabled) {
+        this.lengthCounter = kLengthTable[value >> 3]
+        this.stopped = false
+      }
       this.envelope.resetClock()
       break
     default:
@@ -257,11 +272,14 @@ export class PulseChannel extends ChannelBase implements IPulseChannel {
   public getVolume(): number {
     if (this.stopped)
       return 0
+    const period = this.getPeriod()
+    if (this.isSweepMuting(period, this.getSweepTarget(period)))
+      return 0
     return this.envelope.getVolume()
   }
 
   public getFrequency(): number {
-    const value = this.regs[Reg.TIMER_L] + ((this.regs[Reg.TIMER_H] & 7) << 8)
+    const value = this.getPeriod()
     return ((CPU_HZ / 16) / (value + 1)) | 0
   }
 
@@ -294,41 +312,49 @@ export class PulseChannel extends ChannelBase implements IPulseChannel {
     this.lengthCounter = l
   }
 
+  private getPeriod(): number {
+    return this.regs[Reg.TIMER_L] + ((this.regs[Reg.TIMER_H] & 7) << 8)
+  }
+
+  private getSweepTarget(period: number): number {
+    const sweep = this.regs[Reg.SWEEP]
+    const shift = sweep & 7
+    const change = period >> shift
+    if ((sweep & 0x08) === 0)
+      return period + change
+    const target = period - change - this.sweepNegateOffset
+    return Math.max(0, target)
+  }
+
+  private isSweepMuting(period: number, target: number): boolean {
+    return period < 8 || target > 0x07ff
+  }
+
   // APU Sweep: http://wiki.nesdev.com/w/index.php/APU_Sweep
   private sweep(): void {
     const sweep = this.regs[Reg.SWEEP]
-    if ((sweep & 0x80) === 0)  // Not enabled.
-      return
+    const enabled = (sweep & 0x80) !== 0
+    const dividerPeriod = (sweep >> 4) & 7
+    const shift = sweep & 7
 
-    let c = this.sweepCounter
-    c += 2  // 2 sequences per frame.
-    const count = (sweep >> 4) & 7
-    if (c >= count) {
-      c -= count
-
-      let freq = this.regs[Reg.TIMER_L] + ((this.regs[Reg.TIMER_H] & 7) << 8)
-      const shift = sweep & 7
-      if (shift > 0) {
-        const add = freq >> shift
-        if ((sweep & 0x08) === 0) {
-          freq += add
-          if (freq > 0x07ff)
-            this.stopped = true
-        } else {
-          freq -= add
-          if (freq < 8)
-            this.stopped = true
+    // 2 half-frame clocks per frame.
+    for (let i = 0; i < 2; ++i) {
+      if (this.sweepCounter === 0 && enabled && shift > 0) {
+        const period = this.getPeriod()
+        const target = this.getSweepTarget(period)
+        if (!this.isSweepMuting(period, target)) {
+          this.regs[Reg.TIMER_L] = target & 0xff
+          this.regs[Reg.TIMER_H] = (this.regs[Reg.TIMER_H] & ~7) | ((target >> 8) & 7)
         }
-        this.regs[Reg.TIMER_L] = freq & 0xff
-        this.regs[Reg.TIMER_H] = (this.regs[Reg.TIMER_H] & ~7) | ((freq & 0x0700) >> 8)
       }
 
-      c -= 2  // 2 sequences per frame
-      if (c <= 0) {
-        this.sweepCounter = ((sweep >> 4) & 7) + c
+      if (this.sweepCounter === 0 || this.sweepReload) {
+        this.sweepCounter = dividerPeriod
+        this.sweepReload = false
+      } else {
+        --this.sweepCounter
       }
     }
-    this.sweepCounter = c
   }
 }
 
@@ -337,13 +363,28 @@ class TriangleChannel extends ChannelBase {
   private linearCounter = 0
   private linearReload = false
 
+  public reset(): void {
+    super.reset()
+    this.lengthCounter = 0
+    this.linearCounter = 0
+    this.linearReload = false
+  }
+
+  public setEnable(value: boolean): void {
+    super.setEnable(value)
+    if (!value)
+      this.lengthCounter = 0
+  }
+
   public write(reg: Reg, value: Byte): void {
     super.write(reg, value)
 
     switch (reg) {
     case Reg.TIMER_H:
-      this.lengthCounter = kLengthTable[value >> 3]
-      this.stopped = false
+      if (this.enabled) {
+        this.lengthCounter = kLengthTable[value >> 3]
+        this.stopped = false
+      }
       this.linearReload = true
       break
     default:
@@ -376,8 +417,6 @@ class TriangleChannel extends ChannelBase {
         this.linearCounter = this.regs[Reg.STATUS] & 0x7f
       } else if (this.linearCounter > 0) {
         --this.linearCounter
-      } else {
-        this.stopped = true
       }
 
       if ((this.regs[Reg.STATUS] & LENGTH_COUNTER_HALT_TRI) === 0)
@@ -386,13 +425,13 @@ class TriangleChannel extends ChannelBase {
   }
 
   private updateLength(): void {
+    if ((this.regs[Reg.STATUS] & LENGTH_COUNTER_HALT_TRI) !== 0)
+      return
     if (this.lengthCounter >= 2) {
       this.lengthCounter -= 2
     } else {
       this.lengthCounter = 0
-      if ((this.regs[Reg.STATUS] & LENGTH_COUNTER_HALT_TRI) === 0) {
-        this.stopped = true
-      }
+      this.stopped = true
     }
   }
 }
@@ -404,7 +443,14 @@ class NoiseChannel extends ChannelBase implements INoiseChannel {
 
   public reset(): void {
     super.reset()
+    this.lengthCounter = 0
     this.envelope.clear()
+  }
+
+  public setEnable(value: boolean): void {
+    super.setEnable(value)
+    if (!value)
+      this.lengthCounter = 0
   }
 
   public write(reg: Reg, value: Byte): void {
@@ -422,8 +468,10 @@ class NoiseChannel extends ChannelBase implements INoiseChannel {
       }
       break
     case Reg.TIMER_H:  // Set length.
-      this.lengthCounter = kLengthTable[value >> 3]
-      this.stopped = false
+      if (this.enabled) {
+        this.lengthCounter = kLengthTable[value >> 3]
+        this.stopped = false
+      }
       this.envelope.resetClock()
       break
     default:
@@ -460,9 +508,7 @@ class NoiseChannel extends ChannelBase implements INoiseChannel {
     let l = this.lengthCounter
     if (l <= 0) {
       l = 0
-      if ((this.regs[2] & 0x80) === 0) {
-        this.stopped = true
-      }
+      this.stopped = true
     } else {
       l -= 2
       if (l < 0)
@@ -472,16 +518,30 @@ class NoiseChannel extends ChannelBase implements INoiseChannel {
   }
 }
 
+// NTSC DMC rate table (CPU cycles per bit)
+const kDmcRates = [
+  428, 380, 340, 320, 286, 254, 226, 214,
+  190, 160, 142, 128, 106, 84, 72, 54,
+]
+
 // DMC
 class DeltaModulationChannel extends ChannelBase implements IDeltaModulationChannel {
-  private regsLengthCounter = 1
+  private regsLengthCounter = 8
   private dmaLengthCounter = 0
+  private cycleCounter = 0
 
   private currWriteBuf: number[] = []
   private prevWriteBuf: number[] = []
 
-  public constructor(private triggerIrq: () => void) {
+  public constructor(private onIrq: () => void, private onClearIrq: () => void) {
     super()
+  }
+
+  public reset(): void {
+    super.reset()
+    this.regsLengthCounter = 8
+    this.dmaLengthCounter = 0
+    this.cycleCounter = 0
   }
 
   public setEnable(value: boolean): void {
@@ -504,6 +564,10 @@ class DeltaModulationChannel extends ChannelBase implements IDeltaModulationChan
     this.currWriteBuf.push((reg << 8) | value)
 
     switch (reg) {
+    case Reg.STATUS:
+      if ((value & DMC_IRQ_ENABLE) === 0)
+        this.onClearIrq()
+      break
     case Reg.TIMER_H:  // Set length.
       this.regsLengthCounter = ((value << 4) + 1) * 8
       break
@@ -540,22 +604,25 @@ class DeltaModulationChannel extends ChannelBase implements IDeltaModulationChan
     if (this.stopped)
       return
 
-    let l = this.dmaLengthCounter
-    if (l <= 0) {
-      l = 0
-      if ((this.regs[0] & DMC_LOOP_ENABLE) === 0) {
-        this.stopped = true
-        if ((this.regs[0] & DMC_IRQ_ENABLE) !== 0)
-          this.triggerIrq()
-      } else {
-        l = this.regsLengthCounter
+    const rate = kDmcRates[this.regs[0] & 0x0f]
+    this.cycleCounter += 341 / 3
+    while (this.cycleCounter >= rate) {
+      this.cycleCounter -= rate
+      if (this.dmaLengthCounter > 0) {
+        --this.dmaLengthCounter
       }
-    } else {
-      l -= 1
-      if (l < 0)
-        l = 0
+      if (this.dmaLengthCounter <= 0) {
+        this.dmaLengthCounter = 0
+        if ((this.regs[0] & DMC_LOOP_ENABLE) === 0) {
+          this.stopped = true
+          if ((this.regs[0] & DMC_IRQ_ENABLE) !== 0)
+            this.onIrq()
+          break
+        } else {
+          this.dmaLengthCounter = this.regsLengthCounter
+        }
+      }
     }
-    this.dmaLengthCounter = l
   }
 }
 
@@ -565,22 +632,32 @@ export class Apu {
   private regs = new Uint8Array(0x20)
   private channels: Array<ChannelBase>
   private frameInterrupt = 0  // 0=not occurred, 0x40=occurred
-  private dmcInterrupt = 0x80  // 0=not occurred, 0x80=occurred
+  private dmcInterrupt = 0  // 0=not occurred, 0x80=occurred
 
-  constructor(private gamePads: GamePad[], private triggerIrq: () => void) {
+  constructor(private gamePads: GamePad[], private triggerIrq: () => void,
+              private clearIrq: () => void = () => {}) {
     this.regs.fill(0)
     this.regs[FRAME_COUNTER] = IRQ_INHIBIT
 
-    this.channels = kWaveTypes.map((t: WaveType): ChannelBase => {
+    this.channels = kWaveTypes.map((t: WaveType, ch: number): ChannelBase => {
       switch (t) {
       case WaveType.PULSE:
-        return new PulseChannel()
+        return new PulseChannel(ch === ApuChannel.PULSE1 ? 1 : 0)
       case WaveType.TRIANGLE:
         return new TriangleChannel()
       case WaveType.NOISE:
         return new NoiseChannel()
       case WaveType.DMC:
-        return new DeltaModulationChannel(triggerIrq)
+        return new DeltaModulationChannel(
+          () => {
+            this.dmcInterrupt = 0x80
+            this.triggerIrq()
+          },
+          () => {
+            this.dmcInterrupt = 0
+            this.updateIrqLine()
+          },
+        )
       default:
         throw new Error('Illegal wave type')
       }
@@ -597,7 +674,8 @@ export class Apu {
 
   public reset(): void {
     this.frameInterrupt = 0
-    this.dmcInterrupt = 0x80  // TODO: Implement
+    this.dmcInterrupt = 0
+    this.clearIrq()
     this.channels.forEach(channel => { channel.reset() })
   }
 
@@ -626,6 +704,7 @@ export class Apu {
 
         // Reading this register clears the frame interrupt flag (but not the DMC interrupt flag).
         this.frameInterrupt = 0
+        this.updateIrqLine()
         return result
       }
     case PAD1_REG:
@@ -652,6 +731,7 @@ export class Apu {
     switch (reg) {
     case STATUS_REG:
       this.dmcInterrupt = 0  // Writing to this register clears the DMC interrupt flag.
+      this.updateIrqLine()
       for (let ch = 0; ch < CHANNEL_COUNT; ++ch)
         this.channels[ch].setEnable((value & (1 << ch)) !== 0)
       break
@@ -659,6 +739,12 @@ export class Apu {
       if ((value & 1) === 0) {
         for (const pad of this.gamePads)
           pad.latch()
+      }
+      break
+    case FRAME_COUNTER:
+      if ((value & IRQ_INHIBIT) !== 0) {
+        this.frameInterrupt = 0
+        this.updateIrqLine()
       }
       break
     default:
@@ -680,6 +766,11 @@ export class Apu {
     default:
       break
     }
+  }
+
+  private updateIrqLine(): void {
+    if (this.frameInterrupt === 0 && this.dmcInterrupt === 0)
+      this.clearIrq()
   }
 
   private isIrqEnabled(): boolean {

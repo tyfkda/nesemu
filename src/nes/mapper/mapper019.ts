@@ -22,8 +22,8 @@ export class Mapper019 extends Mapper {
     // PRG ROM bank
     this.options.setWriteMemory(0xe000, 0xffff, (adr, value) => {
       if (adr <= 0xf7ff) {
-        const bank = (adr - 0xe000) / 0x800
-        this.options.setPrgBank(bank, value)
+        const bank = (adr - 0xe000) >> 11
+        this.options.setPrgBank(bank, value & 0x3f)
       }
     })
   }

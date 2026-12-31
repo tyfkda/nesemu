@@ -87,6 +87,9 @@ export class Cpu {
     this.s = (this.s - 3) & 0xff
     this.pc = this.read16(VEC_RESET)
     this.irqBlocked = 1
+    this.nmiRequest = -1
+    this.irqRequest = 0
+    this.stallCycles = 0
   }
 
   public getRegs(): Regs {
@@ -146,6 +149,12 @@ export class Cpu {
   }
 
   public step(): number {
+    if (this.stallCycles > 0) {
+      const cycles = this.stallCycles
+      this.stallCycles = 0
+      return cycles
+    }
+
     if (this.nmiRequest >= 0) {
       if (--this.nmiRequest < 0) {
         const vector = this.read16(VEC_NMI)
@@ -159,19 +168,14 @@ export class Cpu {
           console.warn(`paused because NMI: ${Util.hex(this.pc, 4)}, ${Util.hex(vector, 4)}`)
           return 0
         }
+        return 7
       }
     }
     if (this.irqRequest !== 0 && this.irqBlocked === 0) {
-      this.irqRequest = 0
       this.handleIrq()
       if (this.paused)
         return 0
-    }
-
-    if (this.stallCycles > 0) {
-      const cycles = this.stallCycles
-      this.stallCycles = 0
-      return cycles
+      return 7
     }
 
     const op = this.read8(this.pc++)

@@ -57,6 +57,13 @@ export class Mapper030 extends Mapper002Base {
 
   constructor(options: MapperOptions) {
     super(0, options)
+
+    this.options.setWriteMemory(0x8000, 0xffff, (_adr, value) => {
+      const prgBank = (value & 0x1f) << 1
+      this.options.setPrgBank(0, prgBank)
+      this.options.setPrgBank(1, prgBank + 1)
+      this.options.setChrBank((value >> 5) & 3)
+    })
   }
 }
 

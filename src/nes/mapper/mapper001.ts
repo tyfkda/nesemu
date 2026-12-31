@@ -17,7 +17,7 @@ export class Mapper001 extends Mapper {
   private prgBankMode = 3
   private prgReg = 0
   private chrBank4k = true
-  private chrBank = [0 << 2, 1 << 2]
+  private chrBank = [0, 1]
 
   public static create(options: MapperOptions): Mapper {
     return new Mapper001(options)
@@ -33,6 +33,8 @@ export class Mapper001 extends Mapper {
     this.options.setWriteMemory(0x8000, 0xffff, (adr, value) => {
       if ((value & 0x80) !== 0) {  // Reset
         this.resetRegister()
+        this.prgBankMode = 3
+        this.setPrgBank(this.prgReg, this.chrBank[0])
         return
       }
 
@@ -81,7 +83,13 @@ export class Mapper001 extends Mapper {
       this.resetRegister()
     })
 
-    this.setPrgBank(0, 0xff)
+    this.setPrgBank(0, 0)
+  }
+
+  public reset(): void {
+    this.resetRegister()
+    this.prgBankMode = 3
+    this.setPrgBank(this.prgReg, this.chrBank[0])
   }
 
   public save(): object {
@@ -136,7 +144,7 @@ export class Mapper001 extends Mapper {
       p1 = bank | 1
       break
     case 2:
-      p0 = 0
+      p0 = highBit
       p1 = bank
       break
     case 3:

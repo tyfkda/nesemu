@@ -1,6 +1,6 @@
 // Famicom Disk System
 
-import {FdsMapper, RAM_SIZE} from './fds_mapper'
+import {FdsMapper} from './fds_mapper'
 import {Nes} from '../nes'
 import {ICartridge} from '../cartridge'
 import {Address, Byte} from '../types'
@@ -20,7 +20,7 @@ class FdsDummyCartridge implements ICartridge {
 
   public calcHashValue(): string { return '' }
 
-  public ramSize(): number { return RAM_SIZE }
+  public ramSize(): number { return 0 }
 }
 
 export class Fds implements Peripheral {

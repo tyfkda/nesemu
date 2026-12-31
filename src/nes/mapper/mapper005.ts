@@ -140,6 +140,7 @@ export class Mapper005 extends Mapper {
       this.ppuInFrame = false
       this.irqPending = false
       this.irqHlineCounter = 0
+      this.options.clearIrqRequest(IrqType.EXTERNAL)
       return
     }
     if (!this.ppuInFrame) {
@@ -210,6 +211,8 @@ export class Mapper005 extends Mapper {
       this.irqHlineEnable = (value & 0x80) !== 0
       if (this.irqHlineEnable && this.irqPending)
         this.options.requestIrq(IrqType.EXTERNAL)
+      else if (!this.irqHlineEnable)
+        this.options.clearIrqRequest(IrqType.EXTERNAL)
       break
 
     case 0x5205: case 0x5206:  // Unsigned 8x8 to 16 Multiplier

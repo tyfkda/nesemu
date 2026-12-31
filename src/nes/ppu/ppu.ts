@@ -81,7 +81,7 @@ function getPpuAddr(adr: Address, mirrorModeBit: Byte): Address {
 
 function incPpuAddr(ppuAddr: Address, ppuCtrl: Byte): Address {
   const add = (ppuCtrl & PpuCtrlBit.INCREMENT_MODE) !== 0 ? 32 : 1
-  return (ppuAddr + add) & (VRAM_SIZE - 1)
+  return (ppuAddr + add) & 0x7fff
 }
 
 function incScroll(t: number, dy: number): number {
@@ -166,7 +166,13 @@ export class Ppu {
   }
 
   public reset(): void {
+    this.regs.fill(0)
+    this.hcount = 0
+    this.ppuAddr = 0
+    this.latch = 0
+    this.bufferedValue = 0
     this.hevents.clear()
+    this.hevents.add(0, HEventType.DUMMY, 0)
     this.hstatusMgr.reset()
     this.offscreen.fill(0)
   }
@@ -269,7 +275,12 @@ export class Ppu {
       this.latch = 0
       break
     case PpuReg.OAMDATA:
-      result = this.oam[this.regs[PpuReg.OAMADDR]]
+      {
+        const oamAddr = this.regs[PpuReg.OAMADDR]
+        result = this.oam[oamAddr]
+        if ((oamAddr & 3) === 2)
+          result &= 0xe3  // Bits 2-4 of sprite attributes are unimplemented
+      }
       break
     case PpuReg.DATA:
       {
@@ -295,7 +306,10 @@ export class Ppu {
 
   public write(reg: number, value: Byte): void {
     if (reg === PpuReg.STATUS) {
-      value &= ~(PpuStatusBit.VBLANK | PpuStatusBit.SPRITE0HIT | PpuStatusBit.SPRITE_OVERFLOW)
+      // $2002 is read-only; preserve the upper 3 status flag bits.
+      const statusMask = PpuStatusBit.VBLANK | PpuStatusBit.SPRITE0HIT | PpuStatusBit.SPRITE_OVERFLOW
+      this.regs[PpuReg.STATUS] = (this.regs[PpuReg.STATUS] & statusMask) | (value & ~statusMask)
+      return
     }
 
     const before = this.regs[reg]
@@ -355,9 +369,17 @@ export class Ppu {
       {
         const ppuAddr = this.hstatusMgr.current.scrollCurr
         const addr = getPpuAddr(ppuAddr, this.hstatusMgr.current.mirrorModeBit)
-        this.vram[addr] = value
-        if (PALET_ADR <= addr && addr < PALET_ADR + 32)
-          this.addHevent(HEventType.PALET, value, addr - PALET_ADR)
+        if (addr >= 0x2000) {
+          if (PALET_ADR <= addr && addr < PALET_ADR + 32) {
+            const palVal = value & 0x3f
+            this.vram[addr] = palVal
+            this.addHevent(HEventType.PALET, palVal, addr - PALET_ADR)
+          } else {
+            this.vram[addr] = value
+          }
+        } else if (this.isChrRam()) {
+          this.writePpuDirect(addr, value)
+        }
         this.addHevent(HEventType.SCROLL_CURR, incPpuAddr(ppuAddr, this.regs[PpuReg.CTRL]))
       }
       break
@@ -392,6 +414,7 @@ export class Ppu {
   public setHcount(hcount: number): void {
     this.hcount = hcount
     this.checkSprite0Hit(hcount)
+    this.checkSpriteOverflow(hcount)
 
     switch (hcount) {
     // case VBlank.START:
@@ -641,17 +664,16 @@ export class Ppu {
           pixels[index2 + 2] =  c        & 0xff
         }
 
-        if (++n >= MAX_SPRITE_ON_SCANLINE && this.spriteFlicker) {
-          this.regs[PpuReg.STATUS] |= PpuStatusBit.SPRITE_OVERFLOW
+        if (++n >= MAX_SPRITE_ON_SCANLINE && this.spriteFlicker)
           break
-        }
       }
     }
   }
 
   private checkSprite0Hit(hcount: number): void {
     const mask = PpuMaskBit.SHOW_BG | PpuMaskBit.SHOW_SPRITE
-    if ((this.regs[PpuReg.STATUS] & PpuStatusBit.SPRITE0HIT) !== 0 ||
+    if (hcount < 0 || hcount >= Const.HEIGHT ||
+        (this.regs[PpuReg.STATUS] & PpuStatusBit.SPRITE0HIT) !== 0 ||
         (this.regs[PpuReg.MASK] & mask) !== mask)
       return
 
@@ -667,6 +689,26 @@ export class Ppu {
       return
 
     this.regs[PpuReg.STATUS] |= PpuStatusBit.SPRITE0HIT
+  }
+
+  private checkSpriteOverflow(hcount: number): void {
+    if (hcount < 0 || hcount >= Const.HEIGHT ||
+        (this.regs[PpuReg.STATUS] & PpuStatusBit.SPRITE_OVERFLOW) !== 0 ||
+        (this.regs[PpuReg.MASK] & (PpuMaskBit.SHOW_BG | PpuMaskBit.SHOW_SPRITE)) === 0)
+      return
+
+    const oam = this.oam
+    const sh = (this.regs[PpuReg.CTRL] & PpuCtrlBit.SPRITE_SIZE) !== 0 ? 16 : 8
+    let count = 0
+    for (let i = 0; i < MAX_SPRITE; ++i) {
+      const y = oam[i * 4 + OamElem.Y] + 1
+      if (hcount >= y && hcount < y + sh) {
+        if (++count > MAX_SPRITE_ON_SCANLINE) {
+          this.regs[PpuReg.STATUS] |= PpuStatusBit.SPRITE_OVERFLOW
+          break
+        }
+      }
+    }
   }
 
   private getNonEmptySprite0Line(): number {
@@ -700,6 +742,12 @@ export class Ppu {
   private addHevent(type: HEventType, value: number, index = -1): void {
     // Apply immediately to the current state.
     if (!this.hstatusMgr.current.set(type, value, index))
+      return
+
+    // During post-render scanline (240), hevents has not been swapped yet,
+    // so do not record into the current frame's buffer; hstatusMgr.swap()
+    // at scanline 241 will carry over the updated current state to the next frame.
+    if (this.hcount === VBlank.START)
       return
 
     let hcount = this.hcount + 1

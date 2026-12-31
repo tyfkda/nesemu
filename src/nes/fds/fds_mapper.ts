@@ -480,10 +480,14 @@ export class FdsMapper extends Mapper {
     this.updateAccessingDisk()
   }
 
+  public getSram(): Uint8Array | null {
+    return this.ram
+  }
+
   public setImage(image: Uint8Array): boolean {
     if (image[0] === 0x46 && image[1] === 0x44 && image[2] === 0x53 && image[3] === 0x1a) {
       // Skip FDS header.
-      image = new Uint8Array(image.buffer, 16)
+      image = image.subarray(16)
     }
     this.diskSideImages = loadFdsImage(image)
     this.image = this.diskSideImages[0]
@@ -506,12 +510,13 @@ export class FdsMapper extends Mapper {
 
     if ((this.regs[Reg.IRQ_CTRL] & IrqCtrl.ENABLED) !== 0 &&
         (this.regs[Reg.MASTER_IO_ENABLE] & MasterIoEnable.DISK) !== 0) {
-      this.irqCounter -= 111  // TODO: Calculate
+      this.irqCounter -= 341 / 3
       if (this.irqCounter <= 0) {
         this.options.requestIrq(IrqType.EXTERNAL)
         this.timerIrqOccurred = true
         if ((this.regs[Reg.IRQ_CTRL] & IrqCtrl.REPEAT) !== 0) {
-          this.irqCounter = (this.regs[Reg.IRQ_RELOAD_H] << 8) | this.regs[Reg.IRQ_RELOAD_L]
+          const reload = (this.regs[Reg.IRQ_RELOAD_H] << 8) | this.regs[Reg.IRQ_RELOAD_L]
+          this.irqCounter = reload > 0 ? this.irqCounter + reload : 0
         } else {
           this.irqCounter = 0
           this.regs[Reg.IRQ_CTRL] &= ~IrqCtrl.ENABLED
@@ -558,26 +563,23 @@ export class FdsMapper extends Mapper {
         if (this.gapEnded) {
           this.transferComplete = true
           this.readData = diskData
+          ++this.headPointer
+          if (this.headPointer >= this.image!.length) {
+            this.regs[Reg.FDS_CTRL] &= ~FdsCtrl.MOTOR_ON
+            this.updateAccessingDisk()
+          }
           if (needIrq) {
-            ++this.headPointer
-
-            if (this.headPointer >= this.image!.length) {
-              this.regs[Reg.FDS_CTRL] &= ~FdsCtrl.MOTOR_ON
-              this.updateAccessingDisk()
-            }
-
             this.options.requestIrq(IrqType.FDS)
           }
         }
       } else {
         if ((this.regs[Reg.FDS_CTRL] & FdsCtrl.CRC_CTRL) === 0) {
           this.transferComplete = true
+          if ((this.regs[Reg.FDS_CTRL] & FdsCtrl.READ_WRITE_START) !== 0) {
+            const diskData = this.regs[Reg.WRITE_DATA]
+            this.writeDataToDisk(diskData)
+          }
           if (needIrq) {
-            if ((this.regs[Reg.FDS_CTRL] & FdsCtrl.READ_WRITE_START) !== 0) {
-              const diskData = this.regs[Reg.WRITE_DATA]
-              this.writeDataToDisk(diskData)
-            }
-
             this.options.requestIrq(IrqType.FDS)
           }
         }
@@ -638,12 +640,12 @@ export class FdsMapper extends Mapper {
     case Read.DISK_STATUS:
       {
         let val = 0
+        if (this.timerIrqOccurred) {
+          val |= DiskStatus.TIMER_INTERRUPT
+          this.timerIrqOccurred = false
+        }
         if (this.image != null) {
-          val = DiskStatus.READ_WRITE_ENABLE
-          if (this.timerIrqOccurred) {
-            val |= DiskStatus.TIMER_INTERRUPT
-            this.timerIrqOccurred = false
-          }
+          val |= DiskStatus.READ_WRITE_ENABLE
           if (this.transferComplete) {
             val |= DiskStatus.BYTE_TRANSFER
             this.transferComplete = false
@@ -674,7 +676,7 @@ export class FdsMapper extends Mapper {
         return val
       }
     case Read.EXTERNAL_CONNECTOR_R:
-      return this.regs[Reg.EXTERNAL_CONNECTOR_W]
+      return this.regs[Reg.EXTERNAL_CONNECTOR_W] | 0x80
     default:
       break
     }
@@ -687,6 +689,10 @@ export class FdsMapper extends Mapper {
 
     switch (reg) {
     case Reg.IRQ_CTRL:
+      if ((this.regs[Reg.MASTER_IO_ENABLE] & MasterIoEnable.DISK) === 0) {
+        this.regs[Reg.IRQ_CTRL] = 0
+        break
+      }
       if ((value & IrqCtrl.ENABLED) !== 0) {
         this.irqCounter = (this.regs[Reg.IRQ_RELOAD_H] << 8) | this.regs[Reg.IRQ_RELOAD_L]
       } else {

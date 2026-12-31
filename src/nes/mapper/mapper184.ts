@@ -12,7 +12,7 @@ export class Mapper184 extends Mapper {
 
     // CHR ROM bank
     this.options.setWriteMemory(0x6000, 0x7fff, (_adr, value) => {
-      const hi = ((value >> (4 - 2)) & (7 << 2)) + (4 << 2)
+      const hi = (((value >> 4) & 3) | 4) << 2
       const lo = (value & 7) << 2
       for (let i = 0; i < 4; ++i)
         this.options.setChrBankOffset(i + 4, hi + i)

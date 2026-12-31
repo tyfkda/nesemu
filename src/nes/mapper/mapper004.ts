@@ -1,5 +1,6 @@
 // MMC3
 
+import {Const} from '../const'
 import {IrqType} from '../cpu/cpu'
 import {Mapper, MapperOptions} from './mapper'
 import {MirrorMode, PpuReg, PpuMaskBit} from '../ppu/types'
@@ -10,9 +11,9 @@ export class Mapper004 extends Mapper {
   protected maxPrg = 0
   protected bankSelect = 0
   protected irqHlineEnable = false
-  protected irqHlineValue = -1
-  protected irqHlineCounter = -1
+  protected irqHlineCounter = 0
   protected irqLatch = 0
+  protected irqReload = false
 
   public static create(options: MapperOptions): Mapper {
     return new Mapper004(options)
@@ -55,15 +56,15 @@ export class Mapper004 extends Mapper {
     this.options.setWriteMemory(0xc000, 0xdfff, (adr, value) => {
       if ((adr & 1) === 0) {
         this.irqLatch = value
-        this.setIrqHlineValue(this.irqLatch)
       } else {
-        this.setIrqHlineValue(this.irqLatch)
+        this.irqHlineCounter = 0
+        this.irqReload = true
       }
     })
     this.options.setWriteMemory(0xe000, 0xffff, (adr, _value) => {
       if ((adr & 1) === 0) {
         this.enableIrqHline(false)
-        this.resetIrqHlineCounter()
+        this.options.clearIrqRequest(IrqType.EXTERNAL)
       } else {
         this.enableIrqHline(true)
       }
@@ -95,7 +96,9 @@ export class Mapper004 extends Mapper {
 
   public reset(): void {
     this.irqHlineEnable = false
-    this.irqHlineValue = this.irqHlineCounter = -1
+    this.irqHlineCounter = 0
+    this.irqLatch = 0
+    this.irqReload = false
   }
 
   public save(): object {
@@ -103,9 +106,9 @@ export class Mapper004 extends Mapper {
       regs: Util.convertUint8ArrayToBase64String(this.regs),
       bankSelect: this.bankSelect,
       irqHlineEnable: this.irqHlineEnable,
-      irqHlineValue: this.irqHlineValue,
       irqHlineCounter: this.irqHlineCounter,
       irqLatch: this.irqLatch,
+      irqReload: this.irqReload,
     })
   }
 
@@ -114,9 +117,9 @@ export class Mapper004 extends Mapper {
     this.regs = Util.convertBase64StringToUint8Array(saveData.regs)
     this.bankSelect = saveData.bankSelect
     this.irqHlineEnable = saveData.irqHlineEnable
-    this.irqHlineValue = saveData.irqHlineValue
     this.irqHlineCounter = saveData.irqHlineCounter
     this.irqLatch = saveData.irqLatch
+    this.irqReload = saveData.irqReload ?? false
 
     this.setPrgBank(this.bankSelect)
     this.setChrBank(this.bankSelect)
@@ -126,19 +129,21 @@ export class Mapper004 extends Mapper {
     // http://bobrost.com/nes/files/mmc3irqs.txt
     // Note: BGs OR sprites MUST be enabled in $2001 (bits 3 and 4)
     // in order for the countdown to occur.
+    if (hcount >= Const.HEIGHT)
+      return
     const regs = this.options.getPpuRegs()
-    if ((regs[PpuReg.MASK] & (PpuMaskBit.SHOW_SPRITE | PpuMaskBit.SHOW_BG)) !== 0) {
-      if (--this.irqHlineCounter === 0 && this.irqHlineEnable) {
-        this.options.requestIrq(IrqType.EXTERNAL)
-      }
+    if ((regs[PpuReg.MASK] & (PpuMaskBit.SHOW_SPRITE | PpuMaskBit.SHOW_BG)) === 0)
+      return
+
+    if (this.irqHlineCounter === 0 || this.irqReload) {
+      this.irqHlineCounter = this.irqLatch
+      this.irqReload = false
+    } else {
+      --this.irqHlineCounter
     }
 
-    switch (hcount) {
-    case 0:
-      this.irqHlineCounter = this.irqHlineValue
-      break
-    default:
-      break
+    if (this.irqHlineCounter === 0 && this.irqHlineEnable) {
+      this.options.requestIrq(IrqType.EXTERNAL)
     }
   }
 
@@ -176,17 +181,8 @@ export class Mapper004 extends Mapper {
     }
   }
 
-  protected setIrqHlineValue(line: number): void {
-    this.irqHlineValue = line
-    this.irqHlineCounter = this.irqHlineValue
-  }
-
   protected enableIrqHline(value: boolean): void {
     this.irqHlineEnable = value
-  }
-
-  protected resetIrqHlineCounter(): void {
-    this.irqHlineCounter = 0
   }
 }
 
@@ -258,6 +254,12 @@ export class Mapper088 extends Mapper004 {
         }
       }
     })
+
+    // No mirroring control or IRQ.
+    this.options.setWriteMemory(0xa000, 0xffff, (_adr, _value) => {})
+
+    // Mirroring is hardwired.
+    this.options.setMirrorMode(this.options.cartridge!.mirrorMode)
   }
 }
 
@@ -295,10 +297,15 @@ export class Mapper095 extends Mapper004 {
         }
       }
     })
+
+    // No MMC3 mirroring control or IRQ.
+    this.options.setWriteMemory(0xa000, 0xffff, (_adr, _value) => {})
   }
 }
 
 export class Mapper118 extends Mapper004 {
+  private chrNtBits = new Uint8Array(6)
+
   public static create(options: MapperOptions): Mapper {
     return new Mapper118(options)
   }
@@ -312,21 +319,35 @@ export class Mapper118 extends Mapper004 {
         this.bankSelect = value
         this.setPrgBank(this.bankSelect)
         this.setChrBank(this.bankSelect)
+        this.updateMirrorMode()
       } else {
         const reg = this.bankSelect & 0x07
-        this.regs[reg] = value & 0x7f
         if (reg < 6) {  // CHR
+          this.chrNtBits[reg] = (value >> 7) & 1
+          this.regs[reg] = value & 0x7f
           this.setChrBank(this.bankSelect)
+          this.updateMirrorMode()
         } else {  // PRG
+          this.regs[reg] = value & 0x7f
           this.setPrgBank(this.bankSelect)
         }
-
-        const chrA12 = this.regs[0] & 0x80
-        const bank = this.regs[0] & 7
-        if ((chrA12 === 0 && bank < 2) || (chrA12 !== 0 && bank >= 2 && bank < 6))
-          this.options.setMirrorMode(
-            (value & 0x80) === 0 ? MirrorMode.SINGLE0 : MirrorMode.SINGLE1)
       }
     })
+
+    // Mirroring is controlled by CHR A17, not $A000.
+    this.options.setWriteMemory(0xa000, 0xbfff, (_adr, _value) => {})
+  }
+
+  private updateMirrorMode(): void {
+    let bit: number
+    if ((this.bankSelect & 0x80) === 0) {
+      const nt0 = this.chrNtBits[0]
+      const nt1 = this.chrNtBits[1]
+      bit = nt0 | (nt0 << 2) | (nt1 << 4) | (nt1 << 6)
+    } else {
+      bit = this.chrNtBits[2] | (this.chrNtBits[3] << 2) |
+        (this.chrNtBits[4] << 4) | (this.chrNtBits[5] << 6)
+    }
+    this.options.setMirrorModeBit(bit)
   }
 }
