@@ -226,6 +226,7 @@ export interface IDeltaModulationChannel {
 export class PulseChannel extends ChannelBase implements IPulseChannel {
   private lengthCounter = 0
   private sweepCounter = 0
+  private sweepReload = false
   private envelope = new Envelope()
 
   constructor(private sweepNegateOffset = 0) {
@@ -235,6 +236,7 @@ export class PulseChannel extends ChannelBase implements IPulseChannel {
   public reset(): void {
     super.reset()
     this.sweepCounter = 0
+    this.sweepReload = false
     this.envelope.clear()
   }
 
@@ -246,7 +248,7 @@ export class PulseChannel extends ChannelBase implements IPulseChannel {
       this.envelope.write(value)
       break
     case Reg.SWEEP:
-      this.sweepCounter = (value >> 4) & 7
+      this.sweepReload = true
       break
     case Reg.TIMER_H:
       this.lengthCounter = kLengthTable[value >> 3]
@@ -301,18 +303,14 @@ export class PulseChannel extends ChannelBase implements IPulseChannel {
   // APU Sweep: http://wiki.nesdev.com/w/index.php/APU_Sweep
   private sweep(): void {
     const sweep = this.regs[Reg.SWEEP]
-    if ((sweep & 0x80) === 0)  // Not enabled.
-      return
+    const enabled = (sweep & 0x80) !== 0
+    const dividerPeriod = (sweep >> 4) & 7
+    const shift = sweep & 7
 
-    let c = this.sweepCounter
-    c += 2  // 2 sequences per frame.
-    const count = (sweep >> 4) & 7
-    if (c >= count) {
-      c -= count
-
-      let freq = this.regs[Reg.TIMER_L] + ((this.regs[Reg.TIMER_H] & 7) << 8)
-      const shift = sweep & 7
-      if (shift > 0) {
+    // 2 half-frame clocks per frame.
+    for (let i = 0; i < 2; ++i) {
+      if (this.sweepCounter === 0 && enabled && shift > 0) {
+        let freq = this.regs[Reg.TIMER_L] + ((this.regs[Reg.TIMER_H] & 7) << 8)
         const add = freq >> shift
         if ((sweep & 0x08) === 0) {
           freq += add
@@ -327,12 +325,13 @@ export class PulseChannel extends ChannelBase implements IPulseChannel {
         this.regs[Reg.TIMER_H] = (this.regs[Reg.TIMER_H] & ~7) | ((freq & 0x0700) >> 8)
       }
 
-      c -= 2  // 2 sequences per frame
-      if (c <= 0) {
-        this.sweepCounter = ((sweep >> 4) & 7) + c
+      if (this.sweepCounter === 0 || this.sweepReload) {
+        this.sweepCounter = dividerPeriod
+        this.sweepReload = false
+      } else {
+        --this.sweepCounter
       }
     }
-    this.sweepCounter = c
   }
 }
 
