@@ -17,7 +17,7 @@ export class Mapper032 extends Mapper {
     const maxPrg = (options.cartridge!.prgRom.byteLength >> BANK_BIT) - 1
     const kLast2Bank = maxPrg - 1
 
-    const prgReg = [0, 1 << BANK_BIT]
+    const prgReg = [0, 1]
     let prgMode = 0
 
     const setPrgBank = () => {

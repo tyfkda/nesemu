@@ -21,7 +21,7 @@ export class Mapper033 extends Mapper {
 	
 		// Chr ROM bank
 		this.options.setWriteMemory(0x8000, 0xffff, (adr, value) => {
-			switch (adr & 0xa003) {
+			switch (adr & 0xe003) {
 				case 0x8000:
 					this.options.setPrgBank(0, value & 0x3f)
 					this.options.setMirrorMode((value & 0x40) === 0x40 ? MirrorMode.HORZ : MirrorMode.VERT)

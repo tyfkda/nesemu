@@ -52,6 +52,7 @@ export class Mapper016 extends Mapper {
         break
       case 0x0a:  // IRQ Control.
         this.irqEnable = (value & 1) !== 0
+        this.options.clearIrqRequest(IrqType.EXTERNAL)
         break
       case 0x0b: case 0x0c:  // IRQ latch/counter.
         {
@@ -97,9 +98,9 @@ export class Mapper016 extends Mapper {
 
   public onHblank(_hcount: number): void {
     if (this.irqEnable) {
-      this.irqCounter -= 115
+      this.irqCounter -= 341 / 3
       if (this.irqCounter <= 0) {
-        this.irqCounter += this.irqValue
+        this.irqCounter += 0x10000
         this.options.requestIrq(IrqType.EXTERNAL)
       }
     }
