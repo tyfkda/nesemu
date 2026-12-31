@@ -393,8 +393,6 @@ class TriangleChannel extends ChannelBase {
         this.linearCounter = this.regs[Reg.STATUS] & 0x7f
       } else if (this.linearCounter > 0) {
         --this.linearCounter
-      } else {
-        this.stopped = true
       }
 
       if ((this.regs[Reg.STATUS] & LENGTH_COUNTER_HALT_TRI) === 0)
@@ -403,13 +401,13 @@ class TriangleChannel extends ChannelBase {
   }
 
   private updateLength(): void {
+    if ((this.regs[Reg.STATUS] & LENGTH_COUNTER_HALT_TRI) !== 0)
+      return
     if (this.lengthCounter >= 2) {
       this.lengthCounter -= 2
     } else {
       this.lengthCounter = 0
-      if ((this.regs[Reg.STATUS] & LENGTH_COUNTER_HALT_TRI) === 0) {
-        this.stopped = true
-      }
+      this.stopped = true
     }
   }
 }
@@ -477,9 +475,7 @@ class NoiseChannel extends ChannelBase implements INoiseChannel {
     let l = this.lengthCounter
     if (l <= 0) {
       l = 0
-      if ((this.regs[2] & 0x80) === 0) {
-        this.stopped = true
-      }
+      this.stopped = true
     } else {
       l -= 2
       if (l < 0)
