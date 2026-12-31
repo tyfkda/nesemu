@@ -172,7 +172,6 @@ export class Cpu {
       }
     }
     if (this.irqRequest !== 0 && this.irqBlocked === 0) {
-      this.irqRequest = 0
       this.handleIrq()
       if (this.paused)
         return 0

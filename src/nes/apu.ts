@@ -634,7 +634,8 @@ export class Apu {
   private frameInterrupt = 0  // 0=not occurred, 0x40=occurred
   private dmcInterrupt = 0  // 0=not occurred, 0x80=occurred
 
-  constructor(private gamePads: GamePad[], private triggerIrq: () => void) {
+  constructor(private gamePads: GamePad[], private triggerIrq: () => void,
+              private clearIrq: () => void = () => {}) {
     this.regs.fill(0)
     this.regs[FRAME_COUNTER] = IRQ_INHIBIT
 
@@ -654,6 +655,7 @@ export class Apu {
           },
           () => {
             this.dmcInterrupt = 0
+            this.updateIrqLine()
           },
         )
       default:
@@ -673,6 +675,7 @@ export class Apu {
   public reset(): void {
     this.frameInterrupt = 0
     this.dmcInterrupt = 0
+    this.clearIrq()
     this.channels.forEach(channel => { channel.reset() })
   }
 
@@ -701,6 +704,7 @@ export class Apu {
 
         // Reading this register clears the frame interrupt flag (but not the DMC interrupt flag).
         this.frameInterrupt = 0
+        this.updateIrqLine()
         return result
       }
     case PAD1_REG:
@@ -727,6 +731,7 @@ export class Apu {
     switch (reg) {
     case STATUS_REG:
       this.dmcInterrupt = 0  // Writing to this register clears the DMC interrupt flag.
+      this.updateIrqLine()
       for (let ch = 0; ch < CHANNEL_COUNT; ++ch)
         this.channels[ch].setEnable((value & (1 << ch)) !== 0)
       break
@@ -737,8 +742,10 @@ export class Apu {
       }
       break
     case FRAME_COUNTER:
-      if ((value & IRQ_INHIBIT) !== 0)
+      if ((value & IRQ_INHIBIT) !== 0) {
         this.frameInterrupt = 0
+        this.updateIrqLine()
+      }
       break
     default:
       break
@@ -759,6 +766,11 @@ export class Apu {
     default:
       break
     }
+  }
+
+  private updateIrqLine(): void {
+    if (this.frameInterrupt === 0 && this.dmcInterrupt === 0)
+      this.clearIrq()
   }
 
   private isIrqEnabled(): boolean {

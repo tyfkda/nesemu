@@ -61,7 +61,11 @@ export class Nes {
     this.bus = new Bus()
     this.cpu = new Cpu(this.bus)
     this.ppu = new Ppu(opt?.nmiFn || this.cpu.requestNmi.bind(this.cpu))
-    this.apu = new Apu(this.gamePads, opt?.apuIrqFn || (() => this.cpu.requestIrq(IrqType.APU)))
+    this.apu = new Apu(
+      this.gamePads,
+      opt?.apuIrqFn || (() => this.cpu.requestIrq(IrqType.APU)),
+      () => this.cpu.clearIrqRequest(IrqType.APU),
+    )
     this.eventCallback = (_e, _p) => {}
     this.breakPointCallback = () => {}
     this.prgRom = new Uint8Array(0)
