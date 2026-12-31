@@ -392,6 +392,7 @@ export class Ppu {
   public setHcount(hcount: number): void {
     this.hcount = hcount
     this.checkSprite0Hit(hcount)
+    this.checkSpriteOverflow(hcount)
 
     switch (hcount) {
     // case VBlank.START:
@@ -641,10 +642,8 @@ export class Ppu {
           pixels[index2 + 2] =  c        & 0xff
         }
 
-        if (++n >= MAX_SPRITE_ON_SCANLINE && this.spriteFlicker) {
-          this.regs[PpuReg.STATUS] |= PpuStatusBit.SPRITE_OVERFLOW
+        if (++n >= MAX_SPRITE_ON_SCANLINE && this.spriteFlicker)
           break
-        }
       }
     }
   }
@@ -667,6 +666,26 @@ export class Ppu {
       return
 
     this.regs[PpuReg.STATUS] |= PpuStatusBit.SPRITE0HIT
+  }
+
+  private checkSpriteOverflow(hcount: number): void {
+    if (hcount < 0 || hcount >= Const.HEIGHT ||
+        (this.regs[PpuReg.STATUS] & PpuStatusBit.SPRITE_OVERFLOW) !== 0 ||
+        (this.regs[PpuReg.MASK] & (PpuMaskBit.SHOW_BG | PpuMaskBit.SHOW_SPRITE)) === 0)
+      return
+
+    const oam = this.oam
+    const sh = (this.regs[PpuReg.CTRL] & PpuCtrlBit.SPRITE_SIZE) !== 0 ? 16 : 8
+    let count = 0
+    for (let i = 0; i < MAX_SPRITE; ++i) {
+      const y = oam[i * 4 + OamElem.Y] + 1
+      if (hcount >= y && hcount < y + sh) {
+        if (++count > MAX_SPRITE_ON_SCANLINE) {
+          this.regs[PpuReg.STATUS] |= PpuStatusBit.SPRITE_OVERFLOW
+          break
+        }
+      }
+    }
   }
 
   private getNonEmptySprite0Line(): number {
