@@ -263,11 +263,14 @@ export class PulseChannel extends ChannelBase implements IPulseChannel {
   public getVolume(): number {
     if (this.stopped)
       return 0
+    const period = this.getPeriod()
+    if (this.isSweepMuting(period, this.getSweepTarget(period)))
+      return 0
     return this.envelope.getVolume()
   }
 
   public getFrequency(): number {
-    const value = this.regs[Reg.TIMER_L] + ((this.regs[Reg.TIMER_H] & 7) << 8)
+    const value = this.getPeriod()
     return ((CPU_HZ / 16) / (value + 1)) | 0
   }
 
@@ -300,6 +303,24 @@ export class PulseChannel extends ChannelBase implements IPulseChannel {
     this.lengthCounter = l
   }
 
+  private getPeriod(): number {
+    return this.regs[Reg.TIMER_L] + ((this.regs[Reg.TIMER_H] & 7) << 8)
+  }
+
+  private getSweepTarget(period: number): number {
+    const sweep = this.regs[Reg.SWEEP]
+    const shift = sweep & 7
+    const change = period >> shift
+    if ((sweep & 0x08) === 0)
+      return period + change
+    const target = period - change - this.sweepNegateOffset
+    return Math.max(0, target)
+  }
+
+  private isSweepMuting(period: number, target: number): boolean {
+    return period < 8 || target > 0x07ff
+  }
+
   // APU Sweep: http://wiki.nesdev.com/w/index.php/APU_Sweep
   private sweep(): void {
     const sweep = this.regs[Reg.SWEEP]
@@ -310,19 +331,12 @@ export class PulseChannel extends ChannelBase implements IPulseChannel {
     // 2 half-frame clocks per frame.
     for (let i = 0; i < 2; ++i) {
       if (this.sweepCounter === 0 && enabled && shift > 0) {
-        let freq = this.regs[Reg.TIMER_L] + ((this.regs[Reg.TIMER_H] & 7) << 8)
-        const add = freq >> shift
-        if ((sweep & 0x08) === 0) {
-          freq += add
-          if (freq > 0x07ff)
-            this.stopped = true
-        } else {
-          freq -= add + this.sweepNegateOffset
-          if (freq < 8)
-            this.stopped = true
+        const period = this.getPeriod()
+        const target = this.getSweepTarget(period)
+        if (!this.isSweepMuting(period, target)) {
+          this.regs[Reg.TIMER_L] = target & 0xff
+          this.regs[Reg.TIMER_H] = (this.regs[Reg.TIMER_H] & ~7) | ((target >> 8) & 7)
         }
-        this.regs[Reg.TIMER_L] = freq & 0xff
-        this.regs[Reg.TIMER_H] = (this.regs[Reg.TIMER_H] & ~7) | ((freq & 0x0700) >> 8)
       }
 
       if (this.sweepCounter === 0 || this.sweepReload) {
