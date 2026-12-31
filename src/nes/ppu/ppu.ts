@@ -358,9 +358,17 @@ export class Ppu {
       {
         const ppuAddr = this.hstatusMgr.current.scrollCurr
         const addr = getPpuAddr(ppuAddr, this.hstatusMgr.current.mirrorModeBit)
-        this.vram[addr] = value
-        if (PALET_ADR <= addr && addr < PALET_ADR + 32)
-          this.addHevent(HEventType.PALET, value, addr - PALET_ADR)
+        if (addr >= 0x2000) {
+          if (PALET_ADR <= addr && addr < PALET_ADR + 32) {
+            const palVal = value & 0x3f
+            this.vram[addr] = palVal
+            this.addHevent(HEventType.PALET, palVal, addr - PALET_ADR)
+          } else {
+            this.vram[addr] = value
+          }
+        } else if (this.isChrRam()) {
+          this.writePpuDirect(addr, value)
+        }
         this.addHevent(HEventType.SCROLL_CURR, incPpuAddr(ppuAddr, this.regs[PpuReg.CTRL]))
       }
       break
